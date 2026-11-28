@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tiny_ava_unavailable">پخش گفتار فارسی در دسترس نیست. Tiny-Ava را نصب یا فعال کنید و دوباره تلاش کنید.</string>
+    <string name="tts_playback_error">پخش گفتار برای این زبان در دسترس نیست.</string>
+</resources>

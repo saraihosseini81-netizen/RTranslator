@@ -4,6 +4,7 @@
 
     <!--https://developer.android.com/reference/android/speech/tts/TextToSpeech-->
     <queries>
+        <package android:name="com.oncillaai.tinyava" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>

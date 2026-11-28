@@ -9,8 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Bundle;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
 import android.text.Editable;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -49,7 +47,7 @@ import nie.translator.rtranslator.R;
 import nie.translator.rtranslator.bluetooth.Message;
 import nie.translator.rtranslator.settings.SettingsActivity;
 import nie.translator.rtranslator.tools.CustomLocale;
-import nie.translator.rtranslator.tools.TTS;
+import nie.translator.rtranslator.tools.LanguageAwareTts;
 import nie.translator.rtranslator.tools.Tools;
 import nie.translator.rtranslator.tools.gui.GuiTools;
 import nie.translator.rtranslator.tools.gui.animations.CustomAnimator;
@@ -66,8 +64,7 @@ public class TranslationFragment extends Fragment {
     private Translator.TranslateListener translateListener;
     private TextWatcher inputTextListener;
     private TextWatcher outputTextListener;
-    private TTS tts;
-    private UtteranceProgressListener ttsListener;
+    private LanguageAwareTts tts;
 
     //TranslatorFragment's GUI
     private MaterialButton translateButton;
@@ -623,46 +620,25 @@ public class TranslationFragment extends Fragment {
         }
 
         // tts initialization
-        ttsListener = new UtteranceProgressListener() {
-            @Override
-            public void onStart(String s) {
-            }
-
-            @Override
-            public void onDone(String s) {
-                if(((int) ttsInputButton.getTag()) == R.drawable.stop_icon){
-                    ttsInputButton.setImageResource(R.drawable.sound_icon);
-                    ttsInputButton.setTag(R.drawable.sound_icon);
-                }
-                if(((int) ttsOutputButton.getTag()) == R.drawable.stop_icon){
-                    ttsOutputButton.setImageResource(R.drawable.sound_icon);
-                    ttsOutputButton.setTag(R.drawable.sound_icon);
-                }
-            }
-
-            @Override
-            public void onError(String s) {
-            }
-        };
-        initializeTTS();
+        tts = new LanguageAwareTts(activity);
 
         ttsInputButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if(((int) ttsInputButton.getTag()) == R.drawable.stop_icon){
                     tts.stop();
-                    ttsListener.onDone("");  //we call this to make eventual visual updates to the tts buttons (stop() doesn't call onDone automatically)
+                    resetTtsButtons();
                 }else {
                     CustomLocale firstLanguage = global.getFirstTextLanguage(true);
+                    if (LanguageAwareTts.isPersian(firstLanguage)) {
+                        playText(inputText.getText().toString(), firstLanguage, ttsInputButton);
+                        return;
+                    }
                     global.getTTSLanguages(true, new Global.GetLocalesListListener() {
                         @Override
                         public void onSuccess(ArrayList<CustomLocale> ttsLanguages) {
                             if (CustomLocale.containsLanguage(ttsLanguages, firstLanguage)) { // check if the language can be speak
-                                tts.stop();
-                                ttsListener.onDone("");  //we call this to make eventual visual updates to the tts buttons (stop() doesn't call onDone automatically)
-                                speak(inputText.getText().toString(), firstLanguage);
-                                ttsInputButton.setImageResource(R.drawable.stop_icon);
-                                ttsInputButton.setTag(R.drawable.stop_icon);
+                                playText(inputText.getText().toString(), firstLanguage, ttsInputButton);
                             }
                         }
 
@@ -680,18 +656,18 @@ public class TranslationFragment extends Fragment {
             public void onClick(View v) {
                 if(((int) ttsOutputButton.getTag()) == R.drawable.stop_icon){
                     tts.stop();
-                    ttsListener.onDone("");  //we call this to make eventual visual updates to the tts buttons (stop() doesn't call onDone automatically)
+                    resetTtsButtons();
                 }else {
                     CustomLocale secondLanguage = global.getSecondTextLanguage(true);
+                    if (LanguageAwareTts.isPersian(secondLanguage)) {
+                        playText(outputText.getText().toString(), secondLanguage, ttsOutputButton);
+                        return;
+                    }
                     global.getTTSLanguages(true, new Global.GetLocalesListListener() {
                         @Override
                         public void onSuccess(ArrayList<CustomLocale> ttsLanguages) {
                             if (CustomLocale.containsLanguage(ttsLanguages, secondLanguage)) { // check if the language can be speak
-                                tts.stop();
-                                ttsListener.onDone("");  //we call this to make eventual visual updates to the tts buttons (stop() doesn't call onDone automatically)
-                                speak(outputText.getText().toString(), secondLanguage);
-                                ttsOutputButton.setImageResource(R.drawable.stop_icon);
-                                ttsOutputButton.setTag(R.drawable.stop_icon);
+                                playText(outputText.getText().toString(), secondLanguage, ttsOutputButton);
                             }
                         }
 
@@ -761,32 +737,32 @@ public class TranslationFragment extends Fragment {
         }
     }
 
-    private void initializeTTS() {
-        tts = new TTS(activity, new TTS.InitListener() {  // tts initialization (to be improved, automatic package installation)
-            @Override
-            public void onInit() {
-                if(tts != null) {
-                    tts.setOnUtteranceProgressListener(ttsListener);
-                }
-            }
+    private void resetTtsButtons() {
+        ttsInputButton.setImageResource(R.drawable.sound_icon);
+        ttsInputButton.setTag(R.drawable.sound_icon);
+        ttsOutputButton.setImageResource(R.drawable.sound_icon);
+        ttsOutputButton.setTag(R.drawable.sound_icon);
+    }
 
-            @Override
-            public void onError(int reason) {
-                tts = null;
-                //notifyError(new int[]{reason}, -1);
+    private void playText(String text, CustomLocale language, FloatingActionButton button) {
+        if (tts == null || getView() == null) return;
+        resetTtsButtons();
+        button.setImageResource(R.drawable.stop_icon);
+        button.setTag(R.drawable.stop_icon);
+        tts.speak(text, language, new LanguageAwareTts.Listener() {
+            @Override public void onFinished() { if (getView() != null) resetTtsButtons(); }
+            @Override public void onError(boolean persian) {
+                if (getView() == null) return;
+                resetTtsButtons();
+                Toast.makeText(requireContext(), persian ? R.string.tiny_ava_unavailable : R.string.tts_playback_error, Toast.LENGTH_LONG).show();
             }
         });
     }
 
-    public void speak(String text, CustomLocale language) {
-        if (tts != null && tts.isActive()) {
-            if (tts.getVoice() != null && language.equals(new CustomLocale(tts.getVoice().getLocale()))) {
-                tts.speak(text, TextToSpeech.QUEUE_ADD, null, "c01");
-            } else {
-                tts.setLanguage(language, activity);
-                tts.speak(text, TextToSpeech.QUEUE_ADD, null, "c01");
-            }
-        }
+    @Override
+    public void onDestroyView() {
+        if (tts != null) { tts.stop(); tts = null; }
+        super.onDestroyView();
     }
 
     private void activateTranslationButton(){

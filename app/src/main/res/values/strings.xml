@@ -249,4 +249,6 @@
     <string name="walkietalkie_mode" >WalkieTalkie</string>
     <string name="walkietalkie_mode_running" >WalkieTalkie mode is running...</string>
 
+    <string name="tiny_ava_unavailable">Persian speech is unavailable. Install or enable Tiny-Ava and try again.</string>
+    <string name="tts_playback_error">Speech playback is unavailable for this language.</string>
 </resources>
