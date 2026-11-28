@@ -29,7 +29,9 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Messenger;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
+import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -38,6 +40,7 @@ import java.util.ArrayList;
 
 import nie.translator.rtranslator.GeneralService;
 import nie.translator.rtranslator.Global;
+import nie.translator.rtranslator.R;
 import nie.translator.rtranslator.bluetooth.Message;
 import nie.translator.rtranslator.bluetooth.tools.Timer;
 import nie.translator.rtranslator.tools.CustomLocale;
@@ -109,6 +112,10 @@ public abstract class VoiceTranslationService extends GeneralService {
     protected boolean manualRecognizingFirstLanguage = false;
     protected boolean manualRecognizingSecondLanguage = false;
     protected boolean manualRecognizingAutoLanguage = false;
+    private boolean serviceStopping;
+    private boolean ttsSuppressedMic;
+    @Nullable private Runnable pendingMicRecovery;
+    protected volatile long lastVoiceEndElapsed;
 
 
     @Override
@@ -129,12 +136,29 @@ public abstract class VoiceTranslationService extends GeneralService {
         ttsListener = new TTSEngine.TTSEngineListener() {
             @Override
             void onUtteranceStarting(GuiMessage message, boolean first) {
-                //if (ttsEngine != null && shouldDeactivateMicDuringTTS() && ttsEngine.isEmpty() && !ttsEngine.isPaused()) {
+                if (pendingMicRecovery != null) mainHandler.removeCallbacks(pendingMicRecovery);
+                pendingMicRecovery = null;
                 notifyTTSStarted(String.valueOf(message.getMessageID()));
-                if(first) {
-                    if (isMicAutomatic) stopVoiceRecorder();
-                    notifyMicDeactivated();   // we notify the client
+                if (first && shouldDeactivateMicDuringTTS() && isMicAutomatic) {
+                    ttsSuppressedMic = true;
+                    stopVoiceRecorder();
+                    notifyMicDeactivated();
                 }
+            }
+
+            @Override
+            void onPlaybackStarted() {
+                long end = lastVoiceEndElapsed;
+                if (end > 0 && SystemClock.elapsedRealtime() - end < 30000) {
+                    Log.i("RTranslatorTiming", "latest_voice_end_to_audio_ms=" + (SystemClock.elapsedRealtime() - end));
+                }
+                lastVoiceEndElapsed = 0;
+            }
+
+            @Override
+            void onPlaybackError(boolean persian) {
+                if (!serviceStopping) Toast.makeText(VoiceTranslationService.this,
+                        persian ? R.string.tiny_ava_unavailable : R.string.tts_playback_error, Toast.LENGTH_LONG).show();
             }
 
             @Override
@@ -142,19 +166,21 @@ public abstract class VoiceTranslationService extends GeneralService {
                 if(message != null) {
                     notifyTTSDone(String.valueOf(message.getMessageID()));
                 }
-                if(last) {
-                    // start the task because this thread is not allowed to start the Recorder
-                    mainHandler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (shouldDeactivateMicDuringTTS()) {
-                                if (!isMicMute) {
-                                    startVoiceRecorder();
-                                }
-                                notifyMicActivated();
-                            }
+                if (last && ttsSuppressedMic && !serviceStopping) {
+                    final long finishedAt = SystemClock.elapsedRealtime();
+                    if (pendingMicRecovery != null) mainHandler.removeCallbacks(pendingMicRecovery);
+                    pendingMicRecovery = () -> {
+                        pendingMicRecovery = null;
+                        boolean speaking = ttsEngine != null && ttsEngine.isSpeaking();
+                        boolean paused = ttsEngine != null && ttsEngine.isPaused();
+                        if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, isMicAutomatic, speaking, paused)) {
+                            ttsSuppressedMic = false;
+                            startVoiceRecorder();
+                            notifyMicActivated();
+                            Log.i("RTranslatorTiming", "mic_recovery_ms=" + (SystemClock.elapsedRealtime() - finishedAt));
                         }
-                    }, TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS);  //4000
+                    };
+                    mainHandler.postDelayed(pendingMicRecovery, TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS);
                 }
             }
 
@@ -228,7 +254,7 @@ public abstract class VoiceTranslationService extends GeneralService {
         Log.i("recorder", "recorder started");
         if (!Tools.hasPermissions(this, Global.REQUIRED_PERMISSIONS_VOICE)) {
             notifyError(new int[]{MISSING_MIC_PERMISSION}, -1);
-        } else if(isMicAutomatic){
+        } else if(isMicAutomatic && !serviceStopping && !(ttsEngine != null && ttsEngine.isSpeaking() && shouldDeactivateMicDuringTTS())){
             if(mVoiceRecorder == null){
                 initializeVoiceRecorder();
             }
@@ -242,6 +268,25 @@ public abstract class VoiceTranslationService extends GeneralService {
         Log.i("recorder", "recorder stopped");
         if (mVoiceRecorder != null && isMicAutomatic) {
             mVoiceRecorder.stop();
+        }
+    }
+
+    protected void recoverMicIfIdle() {
+        mainHandler.post(() -> {
+            boolean speaking = ttsEngine != null && ttsEngine.isSpeaking();
+            boolean paused = ttsEngine != null && ttsEngine.isPaused();
+            if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, isMicAutomatic, speaking, paused)) {
+                startVoiceRecorder();
+                notifyMicActivated();
+            }
+        });
+    }
+
+    protected void holdAutomaticMicDuringTts() {
+        if (ttsEngine != null && ttsEngine.isSpeaking() && shouldDeactivateMicDuringTTS()) {
+            ttsSuppressedMic = true;
+            stopVoiceRecorder();
+            notifyMicDeactivated();
         }
     }
 
@@ -340,6 +385,9 @@ public abstract class VoiceTranslationService extends GeneralService {
 
     @Override
     public synchronized void onDestroy() {
+        serviceStopping = true;
+        if (pendingMicRecovery != null) mainHandler.removeCallbacks(pendingMicRecovery);
+        mainTTSHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
         // Stop listening to voice
         stopVoiceRecorder();

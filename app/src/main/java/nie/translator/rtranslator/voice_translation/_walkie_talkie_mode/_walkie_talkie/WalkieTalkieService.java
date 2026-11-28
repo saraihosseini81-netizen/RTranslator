@@ -21,6 +21,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -31,6 +32,7 @@ import nie.translator.rtranslator.Global;
 import nie.translator.rtranslator.bluetooth.Message;
 import nie.translator.rtranslator.bluetooth.Peer;
 import nie.translator.rtranslator.tools.CustomLocale;
+import nie.translator.rtranslator.tools.LanguageAwareTts;
 import nie.translator.rtranslator.tools.ErrorCodes;
 import nie.translator.rtranslator.tools.Tools;
 import nie.translator.rtranslator.tools.gui.messages.GuiMessage;
@@ -176,10 +178,12 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 if(mVoiceRecorder != null) {
                                     mVoiceRecorder.setManualMode(false);
+                                    holdAutomaticMicDuringTts();
                                 }
                                 break;
                             case START_RECOGNIZING_FIRST_LANGUAGE:
                                 if(!manualRecognizingSecondLanguage && !isMicAutomatic) {
+                                    if (ttsEngine != null) ttsEngine.stop();
                                     manualRecognizingFirstLanguage = true;
                                     if(mVoiceRecorder != null) {
                                         mVoiceRecorder.startRecording();
@@ -195,6 +199,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 break;
                             case START_RECOGNIZING_SECOND_LANGUAGE:
                                 if(!manualRecognizingFirstLanguage && !isMicAutomatic) {
+                                    if (ttsEngine != null) ttsEngine.stop();
                                     manualRecognizingSecondLanguage = true;
                                     if(mVoiceRecorder != null) {
                                         mVoiceRecorder.startRecording();
@@ -210,6 +215,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 break;
                             case START_RECOGNIZING_AUTO_LANGUAGE:
                                 if(!manualRecognizingAutoLanguage && !isMicAutomatic) {
+                                    if (ttsEngine != null) ttsEngine.stop();
                                     manualRecognizingAutoLanguage = true;
                                     if(mVoiceRecorder != null) {
                                         mVoiceRecorder.startRecording();
@@ -242,6 +248,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
             @Override
             public void onVoice(@NonNull float[] data, int size) {
                 super.onVoice(data,size);
+                Log.i("RTranslatorTiming", "recognition_mode=" + (isMicAutomatic ? "automatic" : (manualRecognizingAutoLanguage ? "manual_dual" : "manual_single")));
                 if(manualRecognizingFirstLanguage){
                     // we start the speech recognition in only the first language
                     speechRecognizer.recognize(data, SPEECH_BEAM_SIZE, firstLanguage.getCode());
@@ -263,6 +270,8 @@ public class WalkieTalkieService extends VoiceTranslationService {
             @Override
             public void onVoiceEnd() {
                 super.onVoiceEnd();
+                lastVoiceEndElapsed = SystemClock.elapsedRealtime();
+                Log.i("RTranslatorTiming", "voice_end mode=walkie");
                 // we notify the client
                 WalkieTalkieService.super.notifyVoiceEnd();
                 // we resume tts after a delay, in case the user has not done speaking
@@ -294,8 +303,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
             public void onError(int[] reasons, long value) {
                 manualRecognizingAutoLanguage = false;
                 //we restart the mic here
-                startVoiceRecorder();
-                notifyMicActivated();
+                recoverMicIfIdle();
             }
         };
         speechRecognizerSingleCallback = new RecognizerListener() {
@@ -324,28 +332,27 @@ public class WalkieTalkieService extends VoiceTranslationService {
                     @Override
                     public void onSuccess(ArrayList<CustomLocale> ttsLanguages) {
                         GuiMessage message = new GuiMessage(new Message(textToTranslate, WalkieTalkieService.this, translatedText), inputLanguage, outputLanguage, resultID, true, isFinal);
-                        if(isFinal && CustomLocale.containsLanguage(ttsLanguages, outputLanguage) && !isAudioMute) { // check if the text can be spoken
+                        if(isFinal && (LanguageAwareTts.isPersian(outputLanguage) || CustomLocale.containsLanguage(ttsLanguages, outputLanguage)) && !isAudioMute) {
                             speak(message, outputLanguage);
                         }
                         WalkieTalkieService.super.notifyMessage(message);
                         // we save every new message in the exchanged messages so that the fragment can restore them
                         WalkieTalkieService.super.addOrUpdateMessage(message);
                         //if the tts is not active we restart the mic here
-                        if(isFinal && (ttsEngine == null || !CustomLocale.containsLanguage(ttsLanguages, outputLanguage) || !ttsEngine.isActive() || isAudioMute)){
-                            startVoiceRecorder();
-                            notifyMicActivated();
+                        if(isFinal && (ttsEngine == null || !(LanguageAwareTts.isPersian(outputLanguage) || CustomLocale.containsLanguage(ttsLanguages, outputLanguage)) || !ttsEngine.isActive() || isAudioMute)){
+                            recoverMicIfIdle();
                         }
                     }
 
                     @Override
                     public void onFailure(int[] reasons, long value) {
                         GuiMessage message = new GuiMessage(new Message(textToTranslate, WalkieTalkieService.this, translatedText), inputLanguage, outputLanguage, resultID, true, isFinal);
+                        if (isFinal && LanguageAwareTts.isPersian(outputLanguage) && !isAudioMute) speak(message, outputLanguage);
                         WalkieTalkieService.super.notifyMessage(message);
                         // we save every new message in the exchanged messages so that the fragment can restore them
                         WalkieTalkieService.super.addOrUpdateMessage(message);
                         //we restart the mic here
-                        startVoiceRecorder();
-                        notifyMicActivated();
+                        if (!(isFinal && LanguageAwareTts.isPersian(outputLanguage) && !isAudioMute && ttsEngine != null && ttsEngine.isActive())) recoverMicIfIdle();
                     }
                 });
             }
@@ -354,10 +361,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
             public void onFailure(int[] reasons, long value) {
                 WalkieTalkieService.super.notifyError(reasons,value);
                 //if the tts is not active we restart the mic here
-                if(ttsEngine == null || !ttsEngine.isActive() || isAudioMute){
-                    startVoiceRecorder();
-                    notifyMicActivated();
-                }
+                recoverMicIfIdle();
             }
         };
         secondResultTranslateListener = new Translator.TranslateListener() {
@@ -367,28 +371,27 @@ public class WalkieTalkieService extends VoiceTranslationService {
                     @Override
                     public void onSuccess(ArrayList<CustomLocale> ttsLanguages) {
                         GuiMessage message = new GuiMessage(new Message(textToTranslate, WalkieTalkieService.this, translatedText), inputLanguage, outputLanguage, resultID, false, isFinal);
-                        if(isFinal && CustomLocale.containsLanguage(ttsLanguages, outputLanguage) && !isAudioMute) { // check if the text can be spoken
+                        if(isFinal && (LanguageAwareTts.isPersian(outputLanguage) || CustomLocale.containsLanguage(ttsLanguages, outputLanguage)) && !isAudioMute) {
                             speak(message, outputLanguage);
                         }
                         WalkieTalkieService.super.notifyMessage(message);
                         // we save every new message in the exchanged messages so that the fragment can restore them
                         WalkieTalkieService.super.addOrUpdateMessage(message);
                         //if the tts is not active we restart the mic here
-                        if(isFinal && (ttsEngine == null || !CustomLocale.containsLanguage(ttsLanguages, outputLanguage) || !ttsEngine.isActive() || isAudioMute)){
-                            startVoiceRecorder();
-                            notifyMicActivated();
+                        if(isFinal && (ttsEngine == null || !(LanguageAwareTts.isPersian(outputLanguage) || CustomLocale.containsLanguage(ttsLanguages, outputLanguage)) || !ttsEngine.isActive() || isAudioMute)){
+                            recoverMicIfIdle();
                         }
                     }
 
                     @Override
                     public void onFailure(int[] reasons, long value) {
-                        GuiMessage message = new GuiMessage(new Message(textToTranslate, WalkieTalkieService.this, translatedText), firstLanguage, outputLanguage, resultID, false, isFinal);
+                        GuiMessage message = new GuiMessage(new Message(textToTranslate, WalkieTalkieService.this, translatedText), inputLanguage, outputLanguage, resultID, false, isFinal);
+                        if (isFinal && LanguageAwareTts.isPersian(outputLanguage) && !isAudioMute) speak(message, outputLanguage);
                         WalkieTalkieService.super.notifyMessage(message);
                         // we save every new message in the exchanged messages so that the fragment can restore them
                         WalkieTalkieService.super.addOrUpdateMessage(message);
                         //we restart the mic here
-                        startVoiceRecorder();
-                        notifyMicActivated();
+                        if (!(isFinal && LanguageAwareTts.isPersian(outputLanguage) && !isAudioMute && ttsEngine != null && ttsEngine.isActive())) recoverMicIfIdle();
                     }
                 });
             }
@@ -397,10 +400,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
             public void onFailure(int[] reasons, long value) {
                 WalkieTalkieService.super.notifyError(reasons,value);
                 //if the tts is not active we restart the mic here
-                if(ttsEngine == null || !ttsEngine.isActive() || isAudioMute){
-                    startVoiceRecorder();
-                    notifyMicActivated();
-                }
+                recoverMicIfIdle();
             }
         };
         //voice recorder initialization
@@ -490,10 +490,9 @@ public class WalkieTalkieService extends VoiceTranslationService {
         if(!isMetaText(textToTranslate)) {
             translator.translate(textToTranslate, languageInput, languageOutput, beamSize, saveResults, Global.RTranslatorMode.WALKIE_TALKIE_MODE, responseListener);
         }else{
-            Log.i("walkieTalkie", "skipped translation of: "+textToTranslate+" because it is meta text");
+            Log.i("walkieTalkie", "Skipped meta text");
             //we restart the mic here
-            startVoiceRecorder();
-            notifyMicActivated();
+            recoverMicIfIdle();
         }
     }
 

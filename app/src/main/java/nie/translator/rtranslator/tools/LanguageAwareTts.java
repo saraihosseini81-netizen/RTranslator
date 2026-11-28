@@ -19,6 +19,7 @@ import java.util.UUID;
 public final class LanguageAwareTts {
     private static final Locale PERSIAN = new Locale("fa", "IR");
     private static final long INIT_TIMEOUT_MS = 15000;
+    private static final long PLAYBACK_TIMEOUT_MS = 120000;
     private final Context context;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextToSpeech engine;
@@ -29,6 +30,7 @@ public final class LanguageAwareTts {
     private long startedAt;
 
     public interface Listener {
+        default void onStarted() {}
         void onFinished();
         void onError(boolean persian);
     }
@@ -89,9 +91,16 @@ public final class LanguageAwareTts {
                         return;
                     }
                 }
-                engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                final long requestedAt = SystemClock.elapsedRealtime();
+                int listenerStatus = engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) {
-                        handler.post(() -> { if (generation == request && activeId != null && activeId.equals(id)) startedAt = SystemClock.elapsedRealtime(); });
+                        handler.post(() -> {
+                            if (generation == request && activeId != null && activeId.equals(id)) {
+                                startedAt = SystemClock.elapsedRealtime();
+                                Log.i("RTranslatorTtsTiming", "request_to_start_ms=" + (startedAt - requestedAt));
+                                if (listener != null) listener.onStarted();
+                            }
+                        });
                     }
                     @Override public void onDone(String id) {
                         handler.post(() -> {
@@ -105,6 +114,9 @@ public final class LanguageAwareTts {
                     @Override public void onError(String id) { handler.post(() -> { if (activeId != null && activeId.equals(id)) fail(request, persian); }); }
                     @Override public void onStop(String id, boolean interrupted) { handler.post(() -> { if (activeId != null && activeId.equals(id)) fail(request, persian); }); }
                 });
+                if (listenerStatus != TextToSpeech.SUCCESS) { fail(request, persian); return; }
+                timeout = () -> fail(request, persian);
+                handler.postDelayed(timeout, PLAYBACK_TIMEOUT_MS);
                 if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, activeId) != TextToSpeech.SUCCESS) fail(request, persian);
                 } catch (RuntimeException e) {
                     fail(request, persian);
@@ -130,9 +142,10 @@ public final class LanguageAwareTts {
         listener = null;
         startedAt = 0;
         if (engine != null) {
-            engine.stop();
-            engine.shutdown();
+            TextToSpeech previous = engine;
             engine = null;
+            try { previous.stop(); } catch (RuntimeException ignored) { }
+            try { previous.shutdown(); } catch (RuntimeException ignored) { }
         }
     }
 }

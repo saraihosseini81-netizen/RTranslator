@@ -33,6 +33,7 @@ import nie.translator.rtranslator.bluetooth.Message;
 import nie.translator.rtranslator.bluetooth.Peer;
 import nie.translator.rtranslator.tools.BluetoothHeadsetUtils;
 import nie.translator.rtranslator.tools.CustomLocale;
+import nie.translator.rtranslator.tools.LanguageAwareTts;
 import nie.translator.rtranslator.tools.Tools;
 import nie.translator.rtranslator.tools.gui.messages.GuiMessage;
 import nie.translator.rtranslator.tools.gui.peers.GuiPeer;
@@ -103,6 +104,7 @@ public class ConversationService extends VoiceTranslationService {
             public void onVoiceEnd() {
                 if (mVoiceRecognizer != null) {
                     super.onVoiceEnd();
+                    Log.i("RTranslatorTiming", "voice_end mode=conversation");
                     // the client is notified
                     ConversationService.super.notifyVoiceEnd();
                 }
@@ -180,7 +182,7 @@ public class ConversationService extends VoiceTranslationService {
                                 message.setTextToTranslate(text);
                                 message.setText(translatedText);
                                 GuiMessage guiMessage = new GuiMessage(message, inputLanguage, outputLanguage, resultID, false, isFinal);
-                                if(isFinal && CustomLocale.containsLanguage(ttsLanguages, outputLanguage) && !isAudioMute) { // check if the language can be spoken
+                                if(isFinal && (LanguageAwareTts.isPersian(outputLanguage) || CustomLocale.containsLanguage(ttsLanguages, outputLanguage)) && !isAudioMute) {
                                     speak(guiMessage, outputLanguage);
                                 }
                                 notifyMessage(guiMessage);
@@ -190,7 +192,12 @@ public class ConversationService extends VoiceTranslationService {
 
                             @Override
                             public void onFailure(int[] reasons, long value) {
-                                //never called in this case
+                                message.setTextToTranslate(text);
+                                message.setText(translatedText);
+                                GuiMessage guiMessage = new GuiMessage(message, inputLanguage, outputLanguage, resultID, false, isFinal);
+                                if (isFinal && LanguageAwareTts.isPersian(outputLanguage) && !isAudioMute) speak(guiMessage, outputLanguage);
+                                notifyMessage(guiMessage);
+                                addOrUpdateMessage(guiMessage);
                             }
                         });
                     }

@@ -284,13 +284,6 @@ public class Message implements Parcelable, Cloneable {
             bluetoothMessages.addLast(new nie.translator.rtranslator.bluetooth.BluetoothMessage(context, id.clone(), sequenceNumber.clone(), type, subData));
             sequenceNumber.increment();
         }
-        if (BuildConfig.DEBUG) {
-            ArrayList<String> messagesTexts = new ArrayList<>(bluetoothMessages.size());
-            for (BluetoothMessage message: bluetoothMessages) {
-                messagesTexts.add(new String(message.getData(), StandardCharsets.UTF_8));
-            }
-            Log.i("bluetooth_communicator", "Message "+id+" converted in the following "+messagesTexts.size()+" bluetooth messages: \n"+String.join("\n ", messagesTexts));
-        }
 
         return bluetoothMessages;
     }

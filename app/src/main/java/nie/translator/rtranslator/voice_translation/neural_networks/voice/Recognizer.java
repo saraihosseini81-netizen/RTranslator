@@ -326,7 +326,9 @@ public class Recognizer extends NeuralNetworkApi {
                     //execution of the encoder
                     Map inputs = (Map) (new LinkedHashMap());
                     inputs.put("input_features", outputInit);
+                    long encoderStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputs = encoderSession.run(inputs);
+                    Log.i("RTranslatorTiming", "whisper_encoder_ms=" + (SystemClock.elapsedRealtime() - encoderStarted) + " candidates=" + (data.languageCode2 == null ? 1 : 2));
                     OnnxTensor outputEncoder = (OnnxTensor) outputs.get(0);
                     android.util.Log.i("performance", "Encoder done in: " + (SystemClock.elapsedRealtime() - startTimeInMs) + "ms");
 
@@ -393,6 +395,7 @@ public class Recognizer extends NeuralNetworkApi {
                     int[] decoderInitialInputIDs = {START_TOKEN_ID, languageID, TRANSCRIBE_TOKEN_ID, NO_TIMESTAMPS_TOKEN_ID};
                     int[] decoderInitialInputIDs2 = {START_TOKEN_ID, languageID2, TRANSCRIBE_TOKEN_ID, NO_TIMESTAMPS_TOKEN_ID};
                     
+                    long decoderStarted = SystemClock.elapsedRealtime();
                     while (!(max == eos && max2 == eos)) {
                         initialTime = System.currentTimeMillis();
                         time = System.currentTimeMillis();
@@ -495,6 +498,7 @@ public class Recognizer extends NeuralNetworkApi {
                         j++;
                     }
 
+                    Log.i("RTranslatorTiming", "whisper_decoder_ms=" + (SystemClock.elapsedRealtime() - decoderStarted) + " candidates=" + batchSize);
                     if(batchSize == 2) {
                         //we normalize the scores based on the number of tokens of the respective sequence
                         outputProbability1 = outputProbability1 / completeOutput.size();
@@ -513,7 +517,6 @@ public class Recognizer extends NeuralNetworkApi {
                             finalText = ((String[][]) finalTextResult)[0][0];
                             detokenizerOutputs.close();
                         }
-                        android.util.Log.i("result", "result: " + correctText(finalText));
                         android.util.Log.i("score", "score: " + outputProbability1);
 
                         outputs.close();
@@ -541,8 +544,6 @@ public class Recognizer extends NeuralNetworkApi {
                             detokenizerOutputs2.close();
                         }
 
-                        android.util.Log.i("result", "result 1: " + correctText(firstText));
-                        android.util.Log.i("result", "result 2: " + correctText(secondText));
                         android.util.Log.i("result", "score 1: " + outputProbability1);
                         android.util.Log.i("result", "score 2: " + outputProbability2);
 

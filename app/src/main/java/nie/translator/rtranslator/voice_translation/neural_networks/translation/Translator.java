@@ -650,7 +650,7 @@ public class Translator extends NeuralNetworkApi {
         try {
             long initTime = System.currentTimeMillis();
             String finalResult = null;
-            android.util.Log.i("result", "Translation input: " + textToTranslate);
+            long monotonicTranslationStart = android.os.SystemClock.elapsedRealtime();
             if(saveResults) {
                 lastInputText = new GuiMessage(new Message(global, textToTranslate), inputLanguage, outputLanguage, false, true);
             }
@@ -721,10 +721,6 @@ public class Translator extends NeuralNetworkApi {
                             joined = true;
                         }
                     }
-                }
-                android.util.Log.i("result", "Input text splitted in " + textSplit.size() + " subtexts:");
-                for (String subtext : textSplit) {
-                    android.util.Log.i("result", subtext);
                 }
                 android.util.Log.i("performance", "Text split done in: " + (System.currentTimeMillis() - initTime) + "ms");
 
@@ -798,7 +794,7 @@ public class Translator extends NeuralNetworkApi {
                     isDictionaryResult = true;
                 }
             }
-            android.util.Log.i("performance", "TRANSLATION DONE IN: " + (System.currentTimeMillis() - initTime) + "ms");
+            android.util.Log.i("RTranslatorTiming", "translation_ms=" + (android.os.SystemClock.elapsedRealtime() - monotonicTranslationStart));
             if (saveResults) {
                 lastOutputText = new GuiMessage(new Message(global, finalResult), inputLanguage, outputLanguage, currentResultID, false, true);
             }
@@ -852,7 +848,7 @@ public class Translator extends NeuralNetworkApi {
                         if (normalizedText.equalsIgnoreCase(TextTools.normalizeText(srcSentences[j]))) {
                             String textResult = languageResourcesManager.getTatoebaDb().getSentence(tgtIds[j]);
                             //mainHandler.post(() -> Toast.makeText(global, "Tatoeba sentence found: " + textResult, Toast.LENGTH_SHORT).show());
-                            android.util.Log.i("status_tatoeba", "Tatoeba sentence found: " + textResult);
+                            android.util.Log.i("status_tatoeba", "Tatoeba sentence found");
                             android.util.Log.i("performance_tatoeba", "TATOEBA SEARCH DONE IN: " + (System.currentTimeMillis() - initTime) + "ms");
                             return textResult;
                         }
@@ -1360,16 +1356,8 @@ public class Translator extends NeuralNetworkApi {
                 }
                 j++;
                 if(LOG) {
-                    if (beamSize > 1) {
-                        android.util.Log.i("result ", "Finished sentences:");
-                        for (int i = 0; i < finishedBeamSentences.size(); i++) {
-                            android.util.Log.i("result " + i, tokenizer.decode(finishedBeamSentences.get(i)) + "  Score: " + finishedBeamSentencesProbabilities.get(i));
-                        }
-                        android.util.Log.i("result ", "Active Batches:");
-                    }
                     for (int i = 0; i < beamSize; i++) {
                         partialResults[i] = tokenizer.decode(completeBeamOutput[i].stream().mapToInt(k -> k).toArray());
-                        android.util.Log.i("result " + i, partialResults[i] + "  Score: " + beamsOutputsProbabilities[i]);
                     }
                 }
 

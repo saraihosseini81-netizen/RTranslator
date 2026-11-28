@@ -267,9 +267,6 @@ class BluetoothConnectionClient extends nie.translator.rtranslator.bluetooth.Blu
                             nie.translator.rtranslator.bluetooth.Peer sender = (nie.translator.rtranslator.bluetooth.Peer) channels.get(index).getPeer().clone();
                             nie.translator.rtranslator.bluetooth.BluetoothMessage subMessage = nie.translator.rtranslator.bluetooth.BluetoothMessage.createFromBytes(context, sender, value);
                             if (subMessage != null) {
-                                if (BuildConfig.DEBUG) {
-                                    Log.i("bluetooth_communicator_client", "Received the following sub message: \n"+String.join("\n ", new String(subMessage.getData(), StandardCharsets.UTF_8)));
-                                }
                                 if(!channels.get(index).getReceivedMessages().contains(subMessage)) {
                                     int messageIndex = channels.get(index).getReceivingMessages().indexOf(subMessage);
                                     if (messageIndex == -1) {
@@ -283,7 +280,6 @@ class BluetoothConnectionClient extends nie.translator.rtranslator.bluetooth.Blu
                                         Message message = bluetoothMessage.convertInMessage();
                                         channels.get(index).addReceivedMessage(bluetoothMessage);
                                         if (message != null) {
-                                            Log.e("clientMessageReceive", message.getText() + "-" + message.getSender().getDevice().getAddress());
                                             notifyMessageReceived(message);
                                         }
                                     }
@@ -337,7 +333,6 @@ class BluetoothConnectionClient extends nie.translator.rtranslator.bluetooth.Blu
                                             Message message = bluetoothMessage.convertInMessage();
                                             channels.get(index).addReceivedData(bluetoothMessage);
                                             if (message != null) {
-                                                Log.e("clientDataReceive", message.getText() + "-" + message.getSender().getDevice().getAddress());
                                                 notifyDataReceived(message);
                                             }
                                         }

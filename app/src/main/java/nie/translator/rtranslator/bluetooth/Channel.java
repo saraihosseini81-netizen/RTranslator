@@ -108,7 +108,6 @@ abstract class Channel {
             // division from the message and sending of the various parts
             pendingSubMessages = message.splitInBluetoothMessages(messageID, getBluetoothMessagesLength());
             messageID.increment();
-            Log.e("messageSend", message.getText());
             sendSubMessage();
         }
     }
@@ -119,7 +118,6 @@ abstract class Channel {
             // division from the message and sending of the various parts
             pendingSubData = data.splitInBluetoothMessages(dataID, getBluetoothMessagesLength());
             dataID.increment();
-            Log.e("dataSend", data.getText());
             sendSubData();
         }
     }
