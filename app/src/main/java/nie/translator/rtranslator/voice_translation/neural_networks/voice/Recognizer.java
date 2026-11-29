@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -42,6 +43,7 @@ import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 import ai.onnxruntime.extensions.OrtxPackage;
 import nie.translator.rtranslator.Global;
+import nie.translator.rtranslator.BuildConfig;
 import nie.translator.rtranslator.R;
 import nie.translator.rtranslator.tools.CustomLocale;
 import nie.translator.rtranslator.tools.ErrorCodes;
@@ -306,10 +308,7 @@ public class Recognizer extends NeuralNetworkApi {
                     OnnxTensor audioTensor = OnnxTensor.createTensor(onnxEnv, floatAudioDataBuffer, TensorUtils.tensorShape(1L, (long) data.data.length));
 
                     // if we generate more than this number of tokens it means that we have an infinite loop due to the fact that the sound cannot be transcribed with the language selected
-                    int maxTokens = (data.data.length / Recorder.SAMPLE_RATE_CANDIDATES[0]) * MAX_TOKENS_PER_SECOND;
-                    if(maxTokens > MAX_TOKENS){
-                        maxTokens = MAX_TOKENS;
-                    }
+                    int maxTokens = TokenLimit.forSamples(data.data.length, Recorder.SAMPLE_RATE_CANDIDATES[0], MAX_TOKENS_PER_SECOND, MAX_TOKENS);
                     boolean execution1HitMaxLength = false;
                     boolean execution2HitMaxLength = false;
 
@@ -318,7 +317,9 @@ public class Recognizer extends NeuralNetworkApi {
                     long startTimeInMs = SystemClock.elapsedRealtime();
                     Map initInputs = (Map) (new LinkedHashMap());
                     initInputs.put("audio_pcm", audioTensor);
+                    long preprocessingStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputsInit = initSession.run(initInputs);
+                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_preprocess_ms=" + (SystemClock.elapsedRealtime() - preprocessingStarted));
                     OnnxTensor outputInit = (OnnxTensor) outputsInit.get(0);
                     android.util.Log.i("performance", "pre ops done in: " + (System.currentTimeMillis()-time) + "ms");
                     audioTensor.close();
@@ -328,7 +329,7 @@ public class Recognizer extends NeuralNetworkApi {
                     inputs.put("input_features", outputInit);
                     long encoderStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputs = encoderSession.run(inputs);
-                    Log.i("RTranslatorTiming", "whisper_encoder_ms=" + (SystemClock.elapsedRealtime() - encoderStarted) + " candidates=" + (data.languageCode2 == null ? 1 : 2));
+                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_encoder_ms=" + (SystemClock.elapsedRealtime() - encoderStarted) + " candidates=" + (data.languageCode2 == null ? 1 : 2));
                     OnnxTensor outputEncoder = (OnnxTensor) outputs.get(0);
                     android.util.Log.i("performance", "Encoder done in: " + (SystemClock.elapsedRealtime() - startTimeInMs) + "ms");
 
@@ -476,11 +477,11 @@ public class Recognizer extends NeuralNetworkApi {
                         }
 
                         if(j >= maxTokens) {
-                            if (!finished1) {
+                            if (!finished1 && max != eos) {
                                 execution1HitMaxLength = true;
                                 max = eos;
                             }
-                            if (!finished2) {
+                            if (!finished2 && max2 != eos) {
                                 execution2HitMaxLength = true;
                                 max2 = eos;
                             }
@@ -498,7 +499,7 @@ public class Recognizer extends NeuralNetworkApi {
                         j++;
                     }
 
-                    Log.i("RTranslatorTiming", "whisper_decoder_ms=" + (SystemClock.elapsedRealtime() - decoderStarted) + " candidates=" + batchSize);
+                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_decoder_ms=" + (SystemClock.elapsedRealtime() - decoderStarted) + " candidates=" + batchSize);
                     if(batchSize == 2) {
                         //we normalize the scores based on the number of tokens of the respective sequence
                         outputProbability1 = outputProbability1 / completeOutput.size();
@@ -676,6 +677,7 @@ public class Recognizer extends NeuralNetworkApi {
 
 
     private static class DataContainer{
+        private final String utteranceId = UUID.randomUUID().toString();
         private float[] data;
         private String languageCode;
         private String languageCode2;

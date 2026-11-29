@@ -317,6 +317,8 @@ public class Translator extends NeuralNetworkApi {
     }
 
     public abstract static class TranslateListener extends TranslatorListener {
+        /** Elapsed time inside the translation pipeline; excludes callback delivery. */
+        public void onInferenceDuration(long durationMs) {}
         public static enum ResultType {
             NORMAL,
             TATOEBA,
@@ -794,7 +796,9 @@ public class Translator extends NeuralNetworkApi {
                     isDictionaryResult = true;
                 }
             }
-            android.util.Log.i("RTranslatorTiming", "translation_ms=" + (android.os.SystemClock.elapsedRealtime() - monotonicTranslationStart));
+            long inferenceDurationMs = android.os.SystemClock.elapsedRealtime() - monotonicTranslationStart;
+            android.util.Log.i("RTranslatorTiming", "translation_ms=" + inferenceDurationMs);
+            if (nie.translator.rtranslator.BuildConfig.DEBUG && responseListener != null) mainHandler.post(() -> responseListener.onInferenceDuration(inferenceDurationMs));
             if (saveResults) {
                 lastOutputText = new GuiMessage(new Message(global, finalResult), inputLanguage, outputLanguage, currentResultID, false, true);
             }
