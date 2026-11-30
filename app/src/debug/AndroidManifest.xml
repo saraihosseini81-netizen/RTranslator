@@ -6,4 +6,7 @@
     <instrumentation android:name="nie.translator.rtranslator.diagnostics.TextDiagnosticInstrumentation"
         android:targetPackage="nie.translator.rtranslator"
         android:targetProcesses="nie.translator.rtranslator:diagnostic" />
+    <instrumentation android:name="nie.translator.rtranslator.diagnostics.SpeechDiagnosticInstrumentation"
+        android:targetPackage="nie.translator.rtranslator"
+        android:targetProcesses="nie.translator.rtranslator:diagnostic" />
 </manifest>

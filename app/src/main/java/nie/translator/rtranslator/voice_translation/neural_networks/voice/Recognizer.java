@@ -58,9 +58,15 @@ public class Recognizer extends NeuralNetworkApi {
     public static final String UNDEFINED_TEXT = "[(und)]";
     private ArrayList<RecognizerListener> callbacks = new ArrayList<>();
     private ArrayList<RecognizerMultiListener> multiCallbacks = new ArrayList<>();
+    private volatile UtteranceTimingListener utteranceTimingListener;
     private boolean recognizing = false;
     private ArrayDeque<DataContainer> dataToRecognize = new ArrayDeque<>();
     private final Object lock = new Object();
+
+    /** Optional debug/diagnostic observer for utterance-correlated stage timings. */
+    public interface UtteranceTimingListener {
+        void onUtteranceTiming(String utteranceId, long preprocessMs, long encoderMs, long decoderMs);
+    }
 
     private static final String[] LANGUAGES = {
             "en",
@@ -319,7 +325,8 @@ public class Recognizer extends NeuralNetworkApi {
                     initInputs.put("audio_pcm", audioTensor);
                     long preprocessingStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputsInit = initSession.run(initInputs);
-                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_preprocess_ms=" + (SystemClock.elapsedRealtime() - preprocessingStarted));
+                    long preprocessMs = SystemClock.elapsedRealtime() - preprocessingStarted;
+                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_preprocess_ms=" + preprocessMs);
                     OnnxTensor outputInit = (OnnxTensor) outputsInit.get(0);
                     android.util.Log.i("performance", "pre ops done in: " + (System.currentTimeMillis()-time) + "ms");
                     audioTensor.close();
@@ -329,7 +336,8 @@ public class Recognizer extends NeuralNetworkApi {
                     inputs.put("input_features", outputInit);
                     long encoderStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputs = encoderSession.run(inputs);
-                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_encoder_ms=" + (SystemClock.elapsedRealtime() - encoderStarted) + " candidates=" + (data.languageCode2 == null ? 1 : 2));
+                    long encoderMs = SystemClock.elapsedRealtime() - encoderStarted;
+                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_encoder_ms=" + encoderMs + " candidates=" + (data.languageCode2 == null ? 1 : 2));
                     OnnxTensor outputEncoder = (OnnxTensor) outputs.get(0);
                     android.util.Log.i("performance", "Encoder done in: " + (SystemClock.elapsedRealtime() - startTimeInMs) + "ms");
 
@@ -499,7 +507,9 @@ public class Recognizer extends NeuralNetworkApi {
                         j++;
                     }
 
-                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_decoder_ms=" + (SystemClock.elapsedRealtime() - decoderStarted) + " candidates=" + batchSize);
+                    long decoderMs = SystemClock.elapsedRealtime() - decoderStarted;
+                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_decoder_ms=" + decoderMs + " candidates=" + batchSize);
+                    notifyUtteranceTiming(data.utteranceId, preprocessMs, encoderMs, decoderMs);
                     if(batchSize == 2) {
                         //we normalize the scores based on the number of tokens of the respective sequence
                         outputProbability1 = outputProbability1 / completeOutput.size();
@@ -652,6 +662,17 @@ public class Recognizer extends NeuralNetworkApi {
 
     public void removeMultiCallback(RecognizerMultiListener callback) {
         multiCallbacks.remove(callback);
+    }
+
+    public void setUtteranceTimingListener(UtteranceTimingListener listener) {
+        utteranceTimingListener = listener;
+    }
+
+    private void notifyUtteranceTiming(String utteranceId, long preprocessMs, long encoderMs, long decoderMs) {
+        UtteranceTimingListener listener = utteranceTimingListener;
+        if (listener != null) {
+            listener.onUtteranceTiming(utteranceId, preprocessMs, encoderMs, decoderMs);
+        }
     }
 
     private void notifyResult(String text, String languageCode, double confidenceScore, boolean isFinal) {
