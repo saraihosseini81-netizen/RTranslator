@@ -26,7 +26,8 @@ public class SpeechDiagnosticProtocolTest {
         assertEquals(text, cases.get(0).referenceText);
         String encoded = SpeechDiagnosticProtocol.encode(Collections.singletonList(
                 new SpeechDiagnosticProtocol.Result(cases.get(0), "success", "fa", text, 1200.0,
-                        10L, 2800L, 500L, 3400L, 0.0, 0.0, "cold", "u-1", null)));
+                        10L, 2800L, 500L, 3400L, 0.0, 0.0, "cold", "u-1", null,
+                        SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL)));
         JsonObject result = JsonParser.parseString(encoded).getAsJsonObject().getAsJsonArray("results")
                 .get(0).getAsJsonObject();
         assertEquals(text, result.get("recognized_text").getAsString());
@@ -35,10 +36,31 @@ public class SpeechDiagnosticProtocolTest {
         assertEquals("u-1", result.get("utterance_id").getAsString());
         String withInit = SpeechDiagnosticProtocol.encode(Collections.singletonList(
                 new SpeechDiagnosticProtocol.Result(cases.get(0), "success", "fa", text, 1200.0,
-                        10L, 2800L, 500L, 3400L, 0.0, 0.0, "cold_first_success", "u-1", null)), 1234L);
+                        10L, 2800L, 500L, 3400L, 0.0, 0.0, "cold_first_success", "u-1", null,
+                        SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM)), 1234L,
+                SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM);
         JsonObject root = JsonParser.parseString(withInit).getAsJsonObject();
         assertEquals(1234, root.get("initialization_ms").getAsInt());
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM, root.get("asr_backend").getAsString());
         assertTrue(root.get("methodology").getAsString().contains("dual_language_confidence"));
+    }
+
+    @Test public void parsesAsrBackendSelection() {
+        String medium = "{\"non_private\":true,\"asr_backend\":\"experimental_medium_int8\",\"cases\":[{"
+                + "\"id\":\"a\",\"mode\":\"single\",\"language\":\"en\",\"reference_language\":\"en\","
+                + "\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}";
+        SpeechDiagnosticProtocol.Request req = SpeechDiagnosticProtocol.parseRequest(medium);
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM, req.asrBackend);
+        String def = "{\"non_private\":true,\"cases\":[{\"id\":\"a\",\"mode\":\"single\",\"language\":\"en\","
+                + "\"reference_language\":\"en\",\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}";
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL,
+                SpeechDiagnosticProtocol.parseRequest(def).asrBackend);
+        try {
+            SpeechDiagnosticProtocol.parseRequest("{\"non_private\":true,\"asr_backend\":\"turbo\",\"cases\":[{"
+                    + "\"id\":\"a\",\"mode\":\"single\",\"language\":\"en\",\"reference_language\":\"en\","
+                    + "\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}");
+            fail("bad backend accepted");
+        } catch (IllegalArgumentException expected) { }
     }
 
     @Test public void acceptsAutoLanguagePairsAndRejectsUnsafeRequests() {
@@ -107,7 +129,7 @@ public class SpeechDiagnosticProtocolTest {
                 "t1", "single", "en", null, null, "en", "hello", "hello.wav");
         String json = SpeechDiagnosticProtocol.encode(Collections.singletonList(
                 new SpeechDiagnosticProtocol.Result(c, "error", null, null, null, null, null, null, null,
-                        null, null, "cold", null, "timeout")));
+                        null, null, "cold", null, "timeout", SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL)));
         JsonObject result = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("results")
                 .get(0).getAsJsonObject();
         assertEquals("error", result.get("status").getAsString());

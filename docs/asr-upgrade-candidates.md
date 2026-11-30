@@ -101,10 +101,14 @@ Official references:
 | Vosk / Kaldi | Per-lang packs | Exists | Strong EN | Not one multilingual graph |
 | Persian-only Whisper fine-tunes | Stronger FA (**external**) | No | No | Needs router for fi/en |
 
+## Experimental status (Phase 8C.1)
+
+An **isolated debug-only** sherpa-onnx Whisper Medium multilingual INT8 path is documented in `docs/experimental-whisper-medium-int8.md`. Production default remains Small. Medium weights are never committed to git and must not replace `Whisper_*.onnx`.
+
 ## Feasibility ranking for this project (estimates)
 
 1. **Near-term:** Whisper Small + harness baseline + optional decoding policy experiments (no weight change).
-2. **Next prototype after baseline:** Whisper Medium multilingual INT8 (re-export or sherpa path).
+2. **Next prototype after baseline:** Whisper Medium multilingual INT8 (re-export or sherpa path) — **in experimental diagnostics as of 8C.1**.
 3. **Strong multilingual alternative track:** Omnilingual CTC 300M INT8 via sherpa-onnx — excellent language coverage, but **no language conditioning** and full Recognizer rewrite.
 4. **Accuracy-oriented alternative track:** Qwen3-ASR 0.6B INT8 via sherpa-onnx — large decoder INT8 (~721 MB), high integration cost; verify license.
 5. **Aspirational:** Large-v3-Turbo INT8 on CPU if Medium still fails Persian and RAM allows; avoid Snapdragon-only QNN on Exynos.

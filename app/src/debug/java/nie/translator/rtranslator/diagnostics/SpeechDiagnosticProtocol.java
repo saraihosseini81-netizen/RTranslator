@@ -15,18 +15,29 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
 
 /** Input and output contain only explicitly provided non-private speech diagnostic data. */
 final class SpeechDiagnosticProtocol {
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
     static final int MAX_BYTES = 262144;
-    /** Bounded batch size for sequential device runs (benchmarks may use multiple batches). */
     static final int MAX_CASES = 100;
+    static final String BACKEND_PRODUCTION_SMALL = "production_small";
+    static final String BACKEND_EXPERIMENTAL_MEDIUM = ExperimentalWhisperMediumRecognizer.BACKEND_ID;
 
     static String decode(byte[] bytes) throws CharacterCodingException {
         if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("request_too_large");
         return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+    }
+
+    static final class Request {
+        final String asrBackend;
+        final List<TestCase> cases;
+        Request(String asrBackend, List<TestCase> cases) {
+            this.asrBackend = asrBackend;
+            this.cases = cases;
+        }
     }
 
     static final class TestCase {
@@ -69,10 +80,11 @@ final class SpeechDiagnosticProtocol {
         final String utterance_id;
         final String error;
         final String mode;
+        final String asr_backend;
 
         Result(TestCase c, String status, String detectedLanguage, String recognizedText,
                 Double audioDurationMs, Long preprocessMs, Long encoderMs, Long decoderMs, Long totalMs,
-                Double wer, Double cer, String phase, String utteranceId, String error) {
+                Double wer, Double cer, String phase, String utteranceId, String error, String asrBackend) {
             this.id = c.id;
             this.status = status;
             this.reference_language = c.referenceLanguage;
@@ -89,10 +101,11 @@ final class SpeechDiagnosticProtocol {
             this.utterance_id = utteranceId;
             this.error = error;
             this.mode = c.mode;
+            this.asr_backend = asrBackend;
         }
     }
 
-    static List<TestCase> parse(String json) {
+    static Request parseRequest(String json) {
         JsonElement root = JsonParser.parseString(json);
         if (!root.isJsonObject() || !root.getAsJsonObject().has("non_private") ||
                 !root.getAsJsonObject().get("non_private").isJsonPrimitive() ||
@@ -101,7 +114,18 @@ final class SpeechDiagnosticProtocol {
                 !root.getAsJsonObject().get("cases").isJsonArray()) {
             throw new IllegalArgumentException("invalid_request");
         }
-        JsonArray cases = root.getAsJsonObject().getAsJsonArray("cases");
+        JsonObject rootObj = root.getAsJsonObject();
+        String backend = BACKEND_PRODUCTION_SMALL;
+        if (rootObj.has("asr_backend")) {
+            if (!rootObj.get("asr_backend").isJsonPrimitive() || !rootObj.getAsJsonPrimitive("asr_backend").isString()) {
+                throw new IllegalArgumentException("invalid_asr_backend");
+            }
+            backend = rootObj.get("asr_backend").getAsString().toLowerCase(Locale.ROOT);
+            if (!BACKEND_PRODUCTION_SMALL.equals(backend) && !BACKEND_EXPERIMENTAL_MEDIUM.equals(backend)) {
+                throw new IllegalArgumentException("invalid_asr_backend");
+            }
+        }
+        JsonArray cases = rootObj.getAsJsonArray("cases");
         if (cases.size() == 0 || cases.size() > MAX_CASES) throw new IllegalArgumentException("invalid_case_count");
         List<TestCase> parsed = new ArrayList<>();
         Set<String> ids = new HashSet<>();
@@ -139,7 +163,12 @@ final class SpeechDiagnosticProtocol {
                 throw new IllegalArgumentException("invalid_mode");
             }
         }
-        return parsed;
+        return new Request(backend, parsed);
+    }
+
+    /** @deprecated use parseRequest */
+    static List<TestCase> parse(String json) {
+        return parseRequest(json).cases;
     }
 
     private static String string(JsonObject o, String key) {
@@ -155,13 +184,22 @@ final class SpeechDiagnosticProtocol {
     }
 
     static String encode(List<Result> results) {
-        return encode(results, null);
+        return encode(results, null, BACKEND_PRODUCTION_SMALL);
     }
 
     static String encode(List<Result> results, Long initializationMs) {
+        return encode(results, initializationMs, BACKEND_PRODUCTION_SMALL);
+    }
+
+    static String encode(List<Result> results, Long initializationMs, String asrBackend) {
         JsonObject root = new JsonObject();
         root.addProperty("methodology",
                 "auto_mode_uses_whisper_dual_language_confidence_only_not_full_walkietalkie_detectLanguage");
+        root.addProperty("asr_backend", asrBackend == null ? BACKEND_PRODUCTION_SMALL : asrBackend);
+        if (BACKEND_EXPERIMENTAL_MEDIUM.equals(asrBackend)) {
+            root.addProperty("experimental_notes",
+                    "medium_int8_sherpa_greedy_sequential_dual_not_drop_in_for_production_small_graphs");
+        }
         if (initializationMs != null) root.addProperty("initialization_ms", initializationMs);
         root.add("results", GSON.toJsonTree(results));
         return GSON.toJson(root);

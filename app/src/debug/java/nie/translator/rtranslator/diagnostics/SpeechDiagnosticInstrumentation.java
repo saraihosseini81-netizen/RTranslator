@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import nie.translator.rtranslator.BuildConfig;
 import nie.translator.rtranslator.Global;
+import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
 import nie.translator.rtranslator.voice_translation._walkie_talkie_mode._walkie_talkie.WalkieTalkieService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApi;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recognizer;
@@ -27,21 +28,24 @@ import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recogn
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.RecognizerMultiListener;
 
 /**
- * Runs only user-supplied, non-private WAV samples through production Recognizer in a separate debug process.
- * Starting instrumentation stops the target application; finish conversations first.
+ * Runs only user-supplied, non-private WAV samples in a separate debug process.
+ * Supports production Whisper Small (default) or experimental Medium INT8 via asr_backend.
+ * Never loads both ASR backends at once.
  */
 public final class SpeechDiagnosticInstrumentation extends Instrumentation {
     private static final long INIT_TIMEOUT_SECONDS = 180;
-    private static final long CASE_TIMEOUT_SECONDS = 180;
+    private static final long CASE_TIMEOUT_SECONDS = 300;
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
 
     @Override public void onStart() {
         Bundle summary = new Bundle();
         int resultCode = Activity.RESULT_CANCELED;
-        Recognizer recognizer = null;
+        Recognizer smallRecognizer = null;
         RecognizerListener singleListener = null;
         RecognizerMultiListener multiListener = null;
+        ExperimentalWhisperMediumRecognizer mediumRecognizer = null;
+        String asrBackend = SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL;
         try {
             if (!BuildConfig.DEBUG || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
                     || !"nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) {
@@ -61,69 +65,82 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                 }
                 byte[] bytes = Files.readAllBytes(request.toPath());
                 String json = SpeechDiagnosticProtocol.decode(bytes);
-                List<SpeechDiagnosticProtocol.TestCase> cases = SpeechDiagnosticProtocol.parse(json);
+                SpeechDiagnosticProtocol.Request parsed = SpeechDiagnosticProtocol.parseRequest(json);
+                asrBackend = parsed.asrBackend;
+                List<SpeechDiagnosticProtocol.TestCase> cases = parsed.cases;
                 waitForIdleSync();
                 Global global = (Global) getTargetContext().getApplicationContext();
-                WaitInit init = new WaitInit();
-                long initStart = SystemClock.elapsedRealtime();
-                global.initializeSpeechRecognizer(init.listener());
-                String initialError = null;
-                try { init.await(); }
-                catch (DiagnosticTimeout e) { initialError = "initialization_timeout"; }
-                catch (Exception e) { initialError = "initialization_failed"; }
-                long initializationMs = SystemClock.elapsedRealtime() - initStart;
-                recognizer = global.getSpeechRecognizer();
+
                 AtomicReference<TimingSample> timingRef = new AtomicReference<>();
                 AtomicReference<RecognitionSample> recognitionRef = new AtomicReference<>();
                 CountDownLatch[] doneHolder = new CountDownLatch[1];
-                if (recognizer != null && initialError == null) {
-                    recognizer.setUtteranceTimingListener((utteranceId, preprocessMs, encoderMs, decoderMs) ->
-                            timingRef.set(new TimingSample(utteranceId, preprocessMs, encoderMs, decoderMs)));
-                    singleListener = new RecognizerListener() {
-                        @Override public void onSpeechRecognizedResult(String text, String languageCode,
-                                double confidenceScore, boolean isFinal) {
-                            if (!isFinal) return;
-                            recognitionRef.set(new RecognitionSample(text, languageCode));
-                            if (doneHolder[0] != null) doneHolder[0].countDown();
-                        }
-                        @Override public void onError(int[] reasons, long value) {
-                            recognitionRef.set(RecognitionSample.error("recognition_failed"));
-                            if (doneHolder[0] != null) doneHolder[0].countDown();
-                        }
-                    };
-                    multiListener = new RecognizerMultiListener() {
-                        @Override public void onSpeechRecognizedResult(String text1, String languageCode1,
-                                double confidenceScore1, String text2, String languageCode2, double confidenceScore2) {
-                            boolean preferFirst = confidenceScore1 >= confidenceScore2;
-                            recognitionRef.set(new RecognitionSample(
-                                    preferFirst ? text1 : text2,
-                                    preferFirst ? languageCode1 : languageCode2));
-                            if (doneHolder[0] != null) doneHolder[0].countDown();
-                        }
-                        @Override public void onError(int[] reasons, long value) {
-                            recognitionRef.set(RecognitionSample.error("recognition_failed"));
-                            if (doneHolder[0] != null) doneHolder[0].countDown();
-                        }
-                    };
-                    recognizer.addCallback(singleListener);
-                    recognizer.addMultiCallback(multiListener);
-                } else if (initialError == null) {
-                    initialError = "initialization_failed";
+                String initialError = null;
+                long initializationMs;
+
+                if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM.equals(asrBackend)) {
+                    long initStart = SystemClock.elapsedRealtime();
+                    try {
+                        mediumRecognizer = new ExperimentalWhisperMediumRecognizer(getTargetContext());
+                    } catch (Exception e) {
+                        initialError = "initialization_failed";
+                    }
+                    initializationMs = SystemClock.elapsedRealtime() - initStart;
+                } else {
+                    WaitInit init = new WaitInit();
+                    long initStart = SystemClock.elapsedRealtime();
+                    global.initializeSpeechRecognizer(init.listener());
+                    try { init.await(); }
+                    catch (DiagnosticTimeout e) { initialError = "initialization_timeout"; }
+                    catch (Exception e) { initialError = "initialization_failed"; }
+                    initializationMs = SystemClock.elapsedRealtime() - initStart;
+                    smallRecognizer = global.getSpeechRecognizer();
+                    if (smallRecognizer != null && initialError == null) {
+                        smallRecognizer.setUtteranceTimingListener((utteranceId, preprocessMs, encoderMs, decoderMs) ->
+                                timingRef.set(new TimingSample(utteranceId, preprocessMs, encoderMs, decoderMs)));
+                        singleListener = new RecognizerListener() {
+                            @Override public void onSpeechRecognizedResult(String text, String languageCode,
+                                    double confidenceScore, boolean isFinal) {
+                                if (!isFinal) return;
+                                recognitionRef.set(new RecognitionSample(text, languageCode));
+                                if (doneHolder[0] != null) doneHolder[0].countDown();
+                            }
+                            @Override public void onError(int[] reasons, long value) {
+                                recognitionRef.set(RecognitionSample.error("recognition_failed"));
+                                if (doneHolder[0] != null) doneHolder[0].countDown();
+                            }
+                        };
+                        multiListener = new RecognizerMultiListener() {
+                            @Override public void onSpeechRecognizedResult(String text1, String languageCode1,
+                                    double confidenceScore1, String text2, String languageCode2, double confidenceScore2) {
+                                boolean preferFirst = confidenceScore1 >= confidenceScore2;
+                                recognitionRef.set(new RecognitionSample(
+                                        preferFirst ? text1 : text2,
+                                        preferFirst ? languageCode1 : languageCode2));
+                                if (doneHolder[0] != null) doneHolder[0].countDown();
+                            }
+                            @Override public void onError(int[] reasons, long value) {
+                                recognitionRef.set(RecognitionSample.error("recognition_failed"));
+                                if (doneHolder[0] != null) doneHolder[0].countDown();
+                            }
+                        };
+                        smallRecognizer.addCallback(singleListener);
+                        smallRecognizer.addMultiCallback(multiListener);
+                    } else if (initialError == null) {
+                        initialError = "initialization_failed";
+                    }
                 }
 
                 List<SpeechDiagnosticProtocol.Result> results = new ArrayList<>();
                 boolean abort = false;
-                // cold_first_attempt = first recognition attempt after init (success or model failure).
-                // warm = every subsequent recognition attempt. Initialization is reported separately.
                 boolean firstAttemptDone = false;
                 boolean firstSuccessRecorded = false;
                 for (SpeechDiagnosticProtocol.TestCase c : cases) {
                     if (initialError != null) {
-                        results.add(errorResult(c, initialError, null));
+                        results.add(errorResult(c, initialError, null, asrBackend));
                         continue;
                     }
                     if (abort) {
-                        results.add(errorResult(c, "skipped_after_timeout", null));
+                        results.add(errorResult(c, "skipped_after_timeout", null, asrBackend));
                         continue;
                     }
                     String phase = firstAttemptDone ? "warm" : "cold_first_attempt";
@@ -134,61 +151,72 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                             throw new IllegalArgumentException("invalid_wav_path");
                         }
                         WavPcmReader.Audio audio = WavPcmReader.read(wavFile);
-                        timingRef.set(null);
-                        recognitionRef.set(null);
-                        CountDownLatch done = new CountDownLatch(1);
-                        doneHolder[0] = done;
-                        recognizer.stop();
                         long totalStart = SystemClock.elapsedRealtime();
-                        if ("auto".equals(c.mode)) {
-                            // Dual-language Whisper confidence path only — not full WalkieTalkie
-                            // detectLanguage + translate automatic routing.
-                            recognizer.recognize(audio.samples, WalkieTalkieService.SPEECH_BEAM_SIZE, c.language1, c.language2);
-                        } else {
-                            recognizer.recognize(audio.samples, WalkieTalkieService.SPEECH_BEAM_SIZE, c.language);
-                        }
-                        if (!done.await(CASE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw new DiagnosticTimeout();
-                        long totalMs = SystemClock.elapsedRealtime() - totalStart;
-                        firstAttemptDone = true;
-                        RecognitionSample recognition = recognitionRef.get();
-                        TimingSample timing = timingRef.get();
-                        if (recognition == null || recognition.failed) {
-                            results.add(new SpeechDiagnosticProtocol.Result(c, "error", null, null,
-                                    audio.durationSeconds * 1000.0, timing == null ? null : timing.preprocessMs,
-                                    timing == null ? null : timing.encoderMs, timing == null ? null : timing.decoderMs,
-                                    totalMs, null, null, phase, timing == null ? null : timing.utteranceId,
-                                    recognition == null ? "recognition_failed" : recognition.error));
-                        } else {
-                            SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
-                                    c.referenceLanguage, c.referenceText, recognition.text);
-                            // Distinguish first successful inference from later warm successes.
-                            String successPhase;
-                            if (!firstSuccessRecorded) {
-                                successPhase = "cold_first_attempt".equals(phase)
-                                        ? "cold_first_success" : "warm_first_success";
-                                firstSuccessRecorded = true;
+                        if (mediumRecognizer != null) {
+                            ExperimentalWhisperMediumRecognizer.Hypothesis hyp;
+                            if ("auto".equals(c.mode)) {
+                                hyp = mediumRecognizer.recognizeAuto(audio.samples, c.language1, c.language2);
                             } else {
-                                successPhase = "warm";
+                                hyp = mediumRecognizer.recognize(audio.samples, c.language);
                             }
-                            results.add(new SpeechDiagnosticProtocol.Result(c, "success", recognition.language,
-                                    recognition.text, audio.durationSeconds * 1000.0,
-                                    timing == null ? null : timing.preprocessMs,
-                                    timing == null ? null : timing.encoderMs,
-                                    timing == null ? null : timing.decoderMs,
-                                    totalMs, scores.wer, scores.cer, successPhase,
-                                    timing == null ? null : timing.utteranceId, null));
+                            long totalMs = SystemClock.elapsedRealtime() - totalStart;
+                            firstAttemptDone = true;
+                            SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
+                                    c.referenceLanguage, c.referenceText, hyp.text);
+                            String successPhase = successPhase(phase, firstSuccessRecorded);
+                            if (!firstSuccessRecorded) firstSuccessRecorded = true;
+                            results.add(new SpeechDiagnosticProtocol.Result(c, "success", hyp.language, hyp.text,
+                                    audio.durationSeconds * 1000.0, hyp.timing.preprocessMs, hyp.timing.encoderMs,
+                                    hyp.timing.decoderMs, totalMs, scores.wer, scores.cer, successPhase,
+                                    hyp.timing.utteranceId, null, asrBackend));
+                        } else {
+                            timingRef.set(null);
+                            recognitionRef.set(null);
+                            CountDownLatch done = new CountDownLatch(1);
+                            doneHolder[0] = done;
+                            smallRecognizer.stop();
+                            if ("auto".equals(c.mode)) {
+                                smallRecognizer.recognize(audio.samples, WalkieTalkieService.SPEECH_BEAM_SIZE,
+                                        c.language1, c.language2);
+                            } else {
+                                smallRecognizer.recognize(audio.samples, WalkieTalkieService.SPEECH_BEAM_SIZE, c.language);
+                            }
+                            if (!done.await(CASE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw new DiagnosticTimeout();
+                            long totalMs = SystemClock.elapsedRealtime() - totalStart;
+                            firstAttemptDone = true;
+                            RecognitionSample recognition = recognitionRef.get();
+                            TimingSample timing = timingRef.get();
+                            if (recognition == null || recognition.failed) {
+                                results.add(new SpeechDiagnosticProtocol.Result(c, "error", null, null,
+                                        audio.durationSeconds * 1000.0, timing == null ? null : timing.preprocessMs,
+                                        timing == null ? null : timing.encoderMs, timing == null ? null : timing.decoderMs,
+                                        totalMs, null, null, phase, timing == null ? null : timing.utteranceId,
+                                        recognition == null ? "recognition_failed" : recognition.error, asrBackend));
+                            } else {
+                                SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
+                                        c.referenceLanguage, c.referenceText, recognition.text);
+                                String successPhase = successPhase(phase, firstSuccessRecorded);
+                                if (!firstSuccessRecorded) firstSuccessRecorded = true;
+                                results.add(new SpeechDiagnosticProtocol.Result(c, "success", recognition.language,
+                                        recognition.text, audio.durationSeconds * 1000.0,
+                                        timing == null ? null : timing.preprocessMs,
+                                        timing == null ? null : timing.encoderMs,
+                                        timing == null ? null : timing.decoderMs,
+                                        totalMs, scores.wer, scores.cer, successPhase,
+                                        timing == null ? null : timing.utteranceId, null, asrBackend));
+                            }
                         }
                     } catch (DiagnosticTimeout e) {
                         abort = true;
                         firstAttemptDone = true;
-                        recognizer.stop();
-                        results.add(errorResult(c, "timeout", phase));
+                        if (smallRecognizer != null) smallRecognizer.stop();
+                        results.add(errorResult(c, "timeout", phase, asrBackend));
                     } catch (IllegalArgumentException e) {
                         String reason = e.getMessage() == null ? "invalid_wav" : e.getMessage();
-                        results.add(errorResult(c, reason, phase));
+                        results.add(errorResult(c, reason, phase, asrBackend));
                     } catch (Exception e) {
                         firstAttemptDone = true;
-                        results.add(errorResult(c, "recognition_failed", phase));
+                        results.add(errorResult(c, "recognition_failed", phase, asrBackend));
                     } finally {
                         doneHolder[0] = null;
                     }
@@ -197,33 +225,44 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                 File temp = new File(directory, "result.tmp");
                 try (FileOutputStream stream = new FileOutputStream(temp)) {
                     stream.write(SpeechDiagnosticProtocol.encode(results,
-                            initialError == null ? initializationMs : null).getBytes(StandardCharsets.UTF_8));
+                            initialError == null ? initializationMs : null, asrBackend)
+                            .getBytes(StandardCharsets.UTF_8));
                     stream.getFD().sync();
                 }
                 if (!temp.renameTo(new File(directory, "result.json"))) throw new IllegalStateException("result_write_failed");
                 summary.putString("status", "completed");
+                summary.putString("asr_backend", asrBackend);
                 resultCode = Activity.RESULT_OK;
             }
         } catch (Exception e) {
             summary.putString("status", "error");
             summary.putString("reason", e instanceof DiagnosticTimeout ? "initialization_timeout" : "request_or_initialization_failed");
         } finally {
-            if (recognizer != null) {
+            if (smallRecognizer != null) {
                 try {
-                    recognizer.stop();
-                    if (singleListener != null) recognizer.removeCallback(singleListener);
-                    if (multiListener != null) recognizer.removeMultiCallback(multiListener);
-                    recognizer.setUtteranceTimingListener(null);
+                    smallRecognizer.stop();
+                    if (singleListener != null) smallRecognizer.removeCallback(singleListener);
+                    if (multiListener != null) smallRecognizer.removeMultiCallback(multiListener);
+                    smallRecognizer.setUtteranceTimingListener(null);
                 } catch (Exception ignored) { }
+            }
+            if (mediumRecognizer != null) {
+                try { mediumRecognizer.close(); } catch (Exception ignored) { }
             }
             finish(resultCode, summary);
             if ("nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) Process.killProcess(Process.myPid());
         }
     }
 
-    private static SpeechDiagnosticProtocol.Result errorResult(SpeechDiagnosticProtocol.TestCase c, String error, String phase) {
+    private static String successPhase(String attemptPhase, boolean firstSuccessRecorded) {
+        if (firstSuccessRecorded) return "warm";
+        return "cold_first_attempt".equals(attemptPhase) ? "cold_first_success" : "warm_first_success";
+    }
+
+    private static SpeechDiagnosticProtocol.Result errorResult(SpeechDiagnosticProtocol.TestCase c, String error,
+            String phase, String asrBackend) {
         return new SpeechDiagnosticProtocol.Result(c, "error", null, null, null, null, null, null, null,
-                null, null, phase, null, error);
+                null, null, phase, null, error, asrBackend);
     }
 
     private static final class DiagnosticTimeout extends Exception {}
