@@ -192,6 +192,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 break;
                             case STOP_RECOGNIZING_FIRST_LANGUAGE:
+                                manualRecognizingFirstLanguage = false;
                                 if(mVoiceRecorder != null) {
                                     mVoiceRecorder.stopRecording();
                                 }
@@ -208,6 +209,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 break;
                             case STOP_RECOGNIZING_SECOND_LANGUAGE:
+                                manualRecognizingSecondLanguage = false;
                                 if(mVoiceRecorder != null) {
                                     mVoiceRecorder.stopRecording();
                                 }
@@ -223,6 +225,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 break;
                             case STOP_RECOGNIZING_AUTO_LANGUAGE:
+                                manualRecognizingAutoLanguage = false;
                                 if(mVoiceRecorder != null) {
                                     mVoiceRecorder.stopRecording();
                                 }
@@ -296,13 +299,13 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 NeuralNetworkApiResult firstResult = new NeuralNetworkApiResult(text1, confidenceScore1, true);
                 NeuralNetworkApiResult secondResult = new NeuralNetworkApiResult(text2, confidenceScore2, true);
                 compareResults(firstResult, secondResult);
-                manualRecognizingAutoLanguage = false;
+                // Keep manualRecognizingAutoLanguage until the user stops listening so further
+                // manual segments are not discarded while the recorder is still in manual mode.
             }
 
             @Override
             public void onError(int[] reasons, long value) {
-                manualRecognizingAutoLanguage = false;
-                //we restart the mic here
+                // Do not clear manual listening flags here; the user may still be holding the mic.
                 recoverMicIfIdle();
             }
         };
@@ -314,14 +317,12 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 } else if (manualRecognizingSecondLanguage) {
                     translate(text, secondLanguage, firstLanguage, TRANSLATOR_BEAM_SIZE, false, secondResultTranslateListener);
                 }
-                manualRecognizingFirstLanguage = false;
-                manualRecognizingSecondLanguage = false;
+                // Keep manual language flags until STOP_RECOGNIZING_* so consecutive segments
+                // while the side mic is still armed continue to be recognized.
             }
 
             @Override
             public void onError(int[] reasons, long value) {
-                manualRecognizingFirstLanguage = false;
-                manualRecognizingSecondLanguage = false;
                 notifyMicActivated();
             }
         };

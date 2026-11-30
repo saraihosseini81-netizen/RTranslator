@@ -776,14 +776,19 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
         @Override
         public void onMicDeactivated() {
             super.onMicDeactivated();
+            // During automatic TTS the service only suppresses the automatic recorder.
+            // Leave the side mics activatable so the user can switch modes; only grey out
+            // the center mic that was actually stopped.
             if (microphone.getState() == ButtonMic.STATE_NORMAL && microphone.isActivated()) {
                 microphone.deactivate(DeactivableButton.DEACTIVATED);
             }
-            if (leftMicrophone.getState() == ButtonMic.STATE_NORMAL && leftMicrophone.isActivated()) {
-                leftMicrophone.deactivate(DeactivableButton.DEACTIVATED);
-            }
-            if (rightMicrophone.getState() == ButtonMic.STATE_NORMAL && rightMicrophone.isActivated()) {
-                rightMicrophone.deactivate(DeactivableButton.DEACTIVATED);
+            if (!isMicAutomatic) {
+                if (leftMicrophone.getState() == ButtonMic.STATE_NORMAL && leftMicrophone.isActivated()) {
+                    leftMicrophone.deactivate(DeactivableButton.DEACTIVATED);
+                }
+                if (rightMicrophone.getState() == ButtonMic.STATE_NORMAL && rightMicrophone.isActivated()) {
+                    rightMicrophone.deactivate(DeactivableButton.DEACTIVATED);
+                }
             }
         }
 

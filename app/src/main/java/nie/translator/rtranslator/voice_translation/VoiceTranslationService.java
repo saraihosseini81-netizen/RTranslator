@@ -167,20 +167,7 @@ public abstract class VoiceTranslationService extends GeneralService {
                     notifyTTSDone(String.valueOf(message.getMessageID()));
                 }
                 if (last && ttsSuppressedMic && !serviceStopping) {
-                    final long finishedAt = SystemClock.elapsedRealtime();
-                    if (pendingMicRecovery != null) mainHandler.removeCallbacks(pendingMicRecovery);
-                    pendingMicRecovery = () -> {
-                        pendingMicRecovery = null;
-                        boolean speaking = ttsEngine != null && ttsEngine.isSpeaking();
-                        boolean paused = ttsEngine != null && ttsEngine.isPaused();
-                        if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, isMicAutomatic, speaking, paused)) {
-                            ttsSuppressedMic = false;
-                            startVoiceRecorder();
-                            notifyMicActivated();
-                            Log.i("RTranslatorTiming", "mic_recovery_ms=" + (SystemClock.elapsedRealtime() - finishedAt));
-                        }
-                    };
-                    mainHandler.postDelayed(pendingMicRecovery, TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS);
+                    scheduleMicRecoveryAfterTts();
                 }
             }
 
@@ -271,13 +258,54 @@ public abstract class VoiceTranslationService extends GeneralService {
         }
     }
 
+    private void scheduleMicRecoveryAfterTts() {
+        final long finishedAt = SystemClock.elapsedRealtime();
+        if (pendingMicRecovery != null) mainHandler.removeCallbacks(pendingMicRecovery);
+        pendingMicRecovery = () -> {
+            pendingMicRecovery = null;
+            boolean speaking = ttsEngine != null && ttsEngine.isSpeaking();
+            boolean paused = ttsEngine != null && ttsEngine.isPaused();
+            if (serviceStopping) {
+                return;
+            }
+            // Another utterance took over: its own finished callback will reschedule recovery.
+            if (speaking) {
+                return;
+            }
+            // TTS paused for live speech: retry until resume/finish clears the pause.
+            if (paused) {
+                if (ttsSuppressedMic) {
+                    scheduleMicRecoveryAfterTts();
+                }
+                return;
+            }
+            ttsSuppressedMic = false;
+            // Restore UI even in manual/mute; mayRestart alone decides whether capture restarts.
+            notifyMicActivated();
+            if (MicRecoveryPolicy.mayRestart(false, isMicMute, isMicAutomatic, false, false)) {
+                startVoiceRecorder();
+                Log.i("RTranslatorTiming", "mic_recovery_ms=" + (SystemClock.elapsedRealtime() - finishedAt));
+            } else {
+                Log.i("RTranslatorTiming", "mic_ui_restored_without_recorder");
+            }
+        };
+        mainHandler.postDelayed(pendingMicRecovery, TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS);
+    }
+
     protected void recoverMicIfIdle() {
         mainHandler.post(() -> {
             boolean speaking = ttsEngine != null && ttsEngine.isSpeaking();
             boolean paused = ttsEngine != null && ttsEngine.isPaused();
-            if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, isMicAutomatic, speaking, paused)) {
-                startVoiceRecorder();
+            if (speaking || paused || serviceStopping) {
+                return;
+            }
+            // Always re-enable mic buttons after a translation cycle that left them deactivated
+            // (e.g. typed-text path). Do not start capture when the user muted or is in manual mode.
+            if (!isMicActivated) {
                 notifyMicActivated();
+            }
+            if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, isMicAutomatic, false, false)) {
+                startVoiceRecorder();
             }
         });
     }

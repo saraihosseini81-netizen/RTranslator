@@ -11,11 +11,19 @@ import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
-/** Speech playback for a single request at a time. All public methods run on the main thread. */
+/**
+ * Speech playback for a single request at a time. All public methods run on the main thread.
+ * Persian speech always binds the Tiny-Ava engine package directly so Android does not show an
+ * implicit {@code CHECK_TTS_DATA} engine chooser; Finnish/English use the system default engine.
+ */
 public final class LanguageAwareTts {
     private static final Locale PERSIAN = new Locale("fa", "IR");
     private static final long INIT_TIMEOUT_MS = 15000;
@@ -66,6 +74,8 @@ public final class LanguageAwareTts {
         timeout = () -> fail(request, persian);
         handler.postDelayed(timeout, INIT_TIMEOUT_MS);
         try {
+            // Third argument must stay Tiny-Ava for Persian and null (system default) otherwise.
+            // Never start android.speech.tts.engine.CHECK_TTS_DATA as an Activity from this path.
             engine = new TextToSpeech(context, status -> handler.post(() -> {
                 if (generation != request || engine == null) return;
                 handler.removeCallbacks(timeout);
@@ -83,13 +93,14 @@ public final class LanguageAwareTts {
                     return;
                 }
                 if (persian) {
-                    Voice voice = engine.getVoice();
-                    Set<Voice> voices = engine.getVoices();
-                    if (voice == null || !TtsRouting.acceptsPersianVoice(voice.getName(), voice.isNetworkConnectionRequired()) || voices == null || !voices.contains(voice)
-                            || !"fa".equals(voice.getLocale().getLanguage())) {
+                    Voice current = engine.getVoice();
+                    String preferred = current != null ? current.getName() : null;
+                    Voice selected = selectPersianVoice(engine.getVoices(), preferred);
+                    if (selected == null || engine.setVoice(selected) != TextToSpeech.SUCCESS) {
                         fail(request, true);
                         return;
                     }
+                    Log.i("RTranslatorTtsTiming", "persian_voice=" + selected.getName());
                 }
                 final long requestedAt = SystemClock.elapsedRealtime();
                 int listenerStatus = engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -112,7 +123,19 @@ public final class LanguageAwareTts {
                         });
                     }
                     @Override public void onError(String id) { handler.post(() -> { if (activeId != null && activeId.equals(id)) fail(request, persian); }); }
-                    @Override public void onStop(String id, boolean interrupted) { handler.post(() -> { if (activeId != null && activeId.equals(id)) fail(request, persian); }); }
+                    @Override public void onStop(String id, boolean interrupted) {
+                        handler.post(() -> {
+                            if (activeId == null || !activeId.equals(id) || generation != request) return;
+                            // Intentional stop/cancel must finish cleanly so mic recovery can run.
+                            if (interrupted) {
+                                Listener done = listener;
+                                stop();
+                                if (done != null) done.onFinished();
+                            } else {
+                                fail(request, persian);
+                            }
+                        });
+                    }
                 });
                 if (listenerStatus != TextToSpeech.SUCCESS) { fail(request, persian); return; }
                 timeout = () -> fail(request, persian);
@@ -125,6 +148,24 @@ public final class LanguageAwareTts {
         } catch (RuntimeException e) {
             fail(request, persian);
         }
+    }
+
+    @Nullable
+    private static Voice selectPersianVoice(@Nullable Set<Voice> voices, @Nullable String preferredName) {
+        if (voices == null || voices.isEmpty()) return null;
+        ArrayList<String> offlineNames = new ArrayList<>();
+        HashMap<String, Voice> byName = new HashMap<>();
+        for (Voice voice : voices) {
+            if (voice == null || voice.getLocale() == null) continue;
+            String language = voice.getLocale().getLanguage();
+            if (!TtsRouting.isValidOfflinePersianVoice(voice.getName(), language, voice.isNetworkConnectionRequired())) {
+                continue;
+            }
+            offlineNames.add(voice.getName());
+            byName.put(voice.getName(), voice);
+        }
+        String resolved = TtsRouting.resolvePersianVoiceName(preferredName, offlineNames);
+        return resolved == null ? null : byName.get(resolved);
     }
 
     private void fail(long request, boolean persian) {
