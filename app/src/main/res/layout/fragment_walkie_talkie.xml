@@ -202,6 +202,20 @@
             tools:text="Italian"/>
 
         <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/invertLanguages"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:backgroundTint="@android:color/transparent"
+            android:tint="?attr/colorPrimaryStrong"
+            android:elevation="0dp"
+            android:contentDescription="@string/description_switch_languages"
+            app:layout_constraintBottom_toBottomOf="@+id/first_lang_selector"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="@+id/first_lang_selector"
+            app:srcCompat="@drawable/invert_arrows" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/settingsButton2"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

@@ -59,6 +59,7 @@ import nie.translator.rtranslator.tools.gui.ButtonMic;
 import nie.translator.rtranslator.tools.gui.ButtonSound;
 import nie.translator.rtranslator.tools.gui.DeactivableButton;
 import nie.translator.rtranslator.tools.gui.GuiTools;
+import nie.translator.rtranslator.tools.gui.animations.CustomAnimator;
 import nie.translator.rtranslator.tools.gui.messages.GuiMessage;
 import nie.translator.rtranslator.tools.gui.messages.MessagesAdapter;
 import nie.translator.rtranslator.tools.services_communication.ServiceCommunicator;
@@ -83,11 +84,13 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
     private AppCompatImageButton exitButton;
     private MaterialButton firstLanguageSelector;
     private MaterialButton secondLanguageSelector;
+    private AppCompatImageButton invertLanguagesButton;
     private AppCompatImageButton settingsButton;
     private ButtonSound sound;
     private long lastPressedLeftMic = -1;
     private long lastPressedRightMic = -1;
     private Handler mHandler = new Handler();
+    private final CustomAnimator animator = new CustomAnimator();
     //connection
     protected WalkieTalkieService.WalkieTalkieServiceCommunicator walkieTalkieServiceCommunicator;
     protected VoiceTranslationService.VoiceTranslationServiceCallback walkieTalkieServiceCallback;
@@ -116,6 +119,7 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
         container = view.findViewById(R.id.walkie_talkie_main_container);
         firstLanguageSelector = view.findViewById(R.id.first_lang_selector);
         secondLanguageSelector = view.findViewById(R.id.second_lang_selector);
+        invertLanguagesButton = view.findViewById(R.id.invertLanguages);
         exitButton = view.findViewById(R.id.exitButton);
         sound = view.findViewById(R.id.soundButton);
         microphone = view.findViewById(R.id.buttonMic);
@@ -363,6 +367,19 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
                         showLanguageListDialog(Global.LanguageNumber.SECOND);
                     }
                 });
+                invertLanguagesButton.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        animator.animateSwitchLanguages(activity, firstLanguageSelector, secondLanguageSelector,
+                                invertLanguagesButton, new CustomAnimator.Listener() {
+                                    @Override
+                                    public void onAnimationEnd() {
+                                        super.onAnimationEnd();
+                                        switchLanguages();
+                                    }
+                                });
+                    }
+                });
                 Log.d("restore_attributes", "language selector listeners");
 
                 // setting of the selected languages (redundant, todo: decide if I can remove it safely)
@@ -598,6 +615,7 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
         mHandler.removeCallbacksAndMessages(null);
         firstLanguageSelector.setOnClickListener(null);
         secondLanguageSelector.setOnClickListener(null);
+        invertLanguagesButton.setOnClickListener(null);
         activity.disconnectFromWalkieTalkieService(walkieTalkieServiceCommunicator);
     }
 
@@ -609,6 +627,7 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
         // change language displayed
         firstLanguageSelector.setText(language.getDisplayNameWithoutTTS());
         leftMicLanguage.setText(language.getDisplayNameWithoutTTS());
+        refreshAccessibilityPaneTitle();
     }
 
     private void setSecondLanguage(CustomLocale language) {
@@ -619,6 +638,33 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
         // change language displayed
         secondLanguageSelector.setText(language.getDisplayNameWithoutTTS());
         rightMicLanguage.setText(language.getDisplayNameWithoutTTS());
+        refreshAccessibilityPaneTitle();
+    }
+
+    private void switchLanguages() {
+        // Persist swapped WalkieTalkie languages and notify the service atomically.
+        global.switchWalkieTalkieLanguages(null);
+        walkieTalkieServiceCommunicator.swapLanguages();
+        CustomLocale first = global.getFirstLanguage(true);
+        CustomLocale second = global.getSecondLanguage(true);
+        firstLanguageSelector.setText(first.getDisplayNameWithoutTTS());
+        secondLanguageSelector.setText(second.getDisplayNameWithoutTTS());
+        leftMicLanguage.setText(first.getDisplayNameWithoutTTS());
+        rightMicLanguage.setText(second.getDisplayNameWithoutTTS());
+        refreshAccessibilityPaneTitle();
+    }
+
+    private void refreshAccessibilityPaneTitle() {
+        View root = getView();
+        if (root == null || global == null) {
+            return;
+        }
+        String accessibilityBrief = getResources().getString(R.string.title_fragment_walkie_talkie) + ", "
+                + getResources().getString(R.string.from) + " "
+                + global.getFirstLanguage(true).getDisplayNameWithoutTTS() + " "
+                + getResources().getString(R.string.to) + " "
+                + global.getSecondLanguage(true).getDisplayNameWithoutTTS();
+        root.setAccessibilityPaneTitle(accessibilityBrief);
     }
 
     private void setManualMicClickListenerForAccessibility(ButtonMic buttonMic, Global.LanguageNumber languageNumber){

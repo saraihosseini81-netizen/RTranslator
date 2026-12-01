@@ -828,6 +828,19 @@ public class Global extends Application implements DefaultLifecycleObserver {
         loadLanguagesResources(secondLanguage, firstLanguage, RTranslatorMode.TEXT_TRANSLATION_MODE, listener);
     }
 
+    public void switchWalkieTalkieLanguages(@Nullable Translator.GeneralListener listener) {
+        CustomLocale previousFirst = getFirstLanguage(true);
+        CustomLocale previousSecond = getSecondLanguage(true);
+        this.firstLanguage = previousSecond;
+        this.secondLanguage = previousFirst;
+        SharedPreferences sharedPreferences = this.getSharedPreferences("default", Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = sharedPreferences.edit();
+        editor.putString("firstLanguage", this.firstLanguage.getCode());
+        editor.putString("secondLanguage", this.secondLanguage.getCode());
+        editor.apply();
+        loadLanguagesResources(this.firstLanguage, this.secondLanguage, RTranslatorMode.WALKIE_TALKIE_MODE, listener);
+    }
+
 
     public int getAmplitudeThreshold() {
         return amplitudeThreshold;
