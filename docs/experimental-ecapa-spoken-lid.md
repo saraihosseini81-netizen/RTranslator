@@ -55,3 +55,16 @@ Vs Whisper-dual auto (8C.3): LID 90%→100% on this full-utt set; total med ≈1
 ### Decision
 
 **Keep production ASR / hybrid disabled.** ECAPA is the preferred **debug** spoken LID for hybrid auto. Do not ship until short-utterance LID is fixed and broader held-out coverage is measured.
+
+## Phase 8C.5 adaptive short LID
+
+APK `b276059`. Metrics: `C:\RTranslatorTests\speech-benchmark\results\phase8c5_final_metrics.json`. Persian decision: `phase8c5_adaptive_lid_decision_fa.md`.
+
+| Suite | Result |
+| --- | --- |
+| Short pair adaptive (60) | Coverage **55%**; acc among decided **97%** (cal 100% / eval 95.8%); med **45 ms**; 1 residual wrong (`fa_13`) |
+| Hybrid short + Whisper dual fallback (30) | Combined LID **73%**; ECAPA-direct 16/16; Whisper fallback 6/14 (**43%**); fallback lid med ≈4.4 s |
+| Hybrid switch full (24) | LID **100%**; total med ≈4.4 s |
+| Hybrid pairs full (20) | LID **100%**; total med ≈5.1 s |
+
+**Production hybrid remains disabled.**
