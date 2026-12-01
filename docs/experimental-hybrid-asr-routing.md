@@ -1,0 +1,43 @@
+# Experimental hybrid ASR routing (Phase 8C.3)
+
+Debug-only. **Production WalkieTalkie ASR remains Whisper Small.**
+
+## Architecture
+
+| User / mode language | Engine |
+| --- | --- |
+| Persian (`fa`) | Omnilingual CTC 300M v2 INT8 |
+| Finnish (`fi`), English (`en`), other | Whisper Small (production graphs) |
+
+Backends:
+
+- `experimental_hybrid_manual` — `mode=single` only; uses request `language` (not reference labels for scoring routing).
+- `experimental_hybrid_auto` — `mode=auto` only; audio LID via **Whisper Small dual-language confidence** on the pair, then routes FA→Omni else Small text.
+
+## Memory policy
+
+1. Initialize Whisper Small first (required for fi/en and for auto LID).
+2. Lazy-load Omnilingual on first Persian route; **cache** for later FA utterances in the same diagnostic process.
+3. Never co-load Whisper Medium with hybrid.
+4. Peak PSS may include Small + Omni when FA was used; fi/en-only batches never load Omni.
+
+## Automatic LID evaluation (existing models only)
+
+| Approach | Status in 8C.3 |
+| --- | --- |
+| Whisper dual confidence (installed Small) | **Used** for hybrid auto |
+| Omni transcript → FastText/Lingua text LID | Evaluated; **not used for routing** (needs Translator/Lingua init; post-ASR text LID ≠ speech LID; short utterances weak) |
+| Script-only Persian detection | **Rejected** as sole LID; used only as Omni safety fallback |
+| Whisper Tiny INT8 spoken-LID package | Documented candidate ([sherpa spoken LID](https://k2-fsa.github.io/sherpa/onnx/spoken-language-identification/pretrained_models.html)); **not downloaded** |
+
+Threshold: confidence margin `0` (same as WalkieTalkie higher-or-equal). **No held-out threshold tuning set** — report this limitation with auto LID metrics.
+
+## Safety fallbacks (after Omni chosen for FA)
+
+- Empty / tag-only Omni text → Small FA decode (`omni_empty_output`)
+- Latin-dominant Omni text without Arabic letters → Small FA (`omni_unexpected_script`)
+- Omni init/infer error → Small FA (`omni_error` / `omni_unavailable_use_small`)
+
+## Result extras
+
+`routed_engine`, `lid_method`, `lid_ms`, `routing_fallback`, `engine_switch_ms`, `whisper_confidence_margin`.

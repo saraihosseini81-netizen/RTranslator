@@ -3,6 +3,7 @@ package nie.translator.rtranslator.diagnostics;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Process;
@@ -22,6 +23,7 @@ import nie.translator.rtranslator.BuildConfig;
 import nie.translator.rtranslator.Global;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
+import nie.translator.rtranslator.diagnostics.experimental.HybridRoutingPolicy;
 import nie.translator.rtranslator.voice_translation._walkie_talkie_mode._walkie_talkie.WalkieTalkieService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApi;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recognizer;
@@ -29,9 +31,8 @@ import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recogn
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.RecognizerMultiListener;
 
 /**
- * Runs only user-supplied, non-private WAV samples in a separate debug process.
- * Supports production Whisper Small (default), experimental Medium INT8, or Omnilingual CTC INT8
- * via asr_backend. Never loads more than one ASR backend at once.
+ * Debug WAV diagnostics. Hybrid backends keep Whisper Small loaded and lazy-cache Omnilingual.
+ * Medium is never co-loaded with hybrid. Production WalkieTalkie path is untouched.
  */
 public final class SpeechDiagnosticInstrumentation extends Instrumentation {
     private static final long INIT_TIMEOUT_SECONDS = 180;
@@ -47,6 +48,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
         RecognizerMultiListener multiListener = null;
         ExperimentalWhisperMediumRecognizer mediumRecognizer = null;
         ExperimentalOmnilingualCtcRecognizer omnilingualRecognizer = null;
+        boolean closeOmniInFinally = false;
         String asrBackend = SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL;
         try {
             if (!BuildConfig.DEBUG || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
@@ -78,6 +80,8 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                 CountDownLatch[] doneHolder = new CountDownLatch[1];
                 String initialError = null;
                 long initializationMs;
+                boolean hybridMode = SpeechDiagnosticProtocol.isHybridBackend(asrBackend);
+                ExperimentalOmnilingualCtcRecognizer[] omniSlot = new ExperimentalOmnilingualCtcRecognizer[1];
 
                 if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM.equals(asrBackend)) {
                     long initStart = SystemClock.elapsedRealtime();
@@ -91,6 +95,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                     long initStart = SystemClock.elapsedRealtime();
                     try {
                         omnilingualRecognizer = new ExperimentalOmnilingualCtcRecognizer(getTargetContext());
+                        closeOmniInFinally = true;
                     } catch (Exception e) {
                         initialError = "initialization_failed";
                     }
@@ -111,7 +116,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                             @Override public void onSpeechRecognizedResult(String text, String languageCode,
                                     double confidenceScore, boolean isFinal) {
                                 if (!isFinal) return;
-                                recognitionRef.set(new RecognitionSample(text, languageCode));
+                                recognitionRef.set(new RecognitionSample(text, languageCode, confidenceScore));
                                 if (doneHolder[0] != null) doneHolder[0].countDown();
                             }
                             @Override public void onError(int[] reasons, long value) {
@@ -125,7 +130,9 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                                 boolean preferFirst = confidenceScore1 >= confidenceScore2;
                                 recognitionRef.set(new RecognitionSample(
                                         preferFirst ? text1 : text2,
-                                        preferFirst ? languageCode1 : languageCode2));
+                                        preferFirst ? languageCode1 : languageCode2,
+                                        preferFirst ? confidenceScore1 : confidenceScore2,
+                                        languageCode1, confidenceScore1, languageCode2, confidenceScore2));
                                 if (doneHolder[0] != null) doneHolder[0].countDown();
                             }
                             @Override public void onError(int[] reasons, long value) {
@@ -144,6 +151,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                 boolean abort = false;
                 boolean firstAttemptDone = false;
                 boolean firstSuccessRecorded = false;
+
                 for (SpeechDiagnosticProtocol.TestCase c : cases) {
                     if (initialError != null) {
                         results.add(errorResult(c, initialError, null, asrBackend));
@@ -162,31 +170,56 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                         }
                         WavPcmReader.Audio audio = WavPcmReader.read(wavFile);
                         long totalStart = SystemClock.elapsedRealtime();
-                        if (omnilingualRecognizer != null) {
-                            ExperimentalOmnilingualCtcRecognizer.Hypothesis hyp;
-                            if ("auto".equals(c.mode)) {
-                                hyp = omnilingualRecognizer.recognizeAuto(audio.samples, c.language1, c.language2);
-                            } else {
-                                hyp = omnilingualRecognizer.recognize(audio.samples, c.language);
+
+                        if (hybridMode) {
+                            HybridCaseOutcome outcome = runHybrid(c, audio, asrBackend, smallRecognizer,
+                                    timingRef, recognitionRef, doneHolder, getTargetContext(), omniSlot);
+                            if (omniSlot[0] != null) {
+                                omnilingualRecognizer = omniSlot[0];
+                                closeOmniInFinally = true;
                             }
+                            long totalMs = SystemClock.elapsedRealtime() - totalStart;
+                            firstAttemptDone = true;
+                            if (outcome.error != null) {
+                                results.add(new SpeechDiagnosticProtocol.Result(c, "error", outcome.detectedLanguage,
+                                        outcome.text, audio.durationSeconds * 1000.0,
+                                        outcome.preprocessMs, outcome.encoderMs, outcome.decoderMs, totalMs,
+                                        null, null, phase, outcome.utteranceId, outcome.error, asrBackend,
+                                        outcome.routedEngine, outcome.lidMethod, outcome.lidMs,
+                                        outcome.routingFallback, outcome.engineSwitchMs, outcome.confidenceMargin));
+                            } else {
+                                SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
+                                        c.referenceLanguage, c.referenceText, outcome.text);
+                                String successPhase = successPhase(phase, firstSuccessRecorded);
+                                if (!firstSuccessRecorded) firstSuccessRecorded = true;
+                                results.add(new SpeechDiagnosticProtocol.Result(c, "success", outcome.detectedLanguage,
+                                        outcome.text, audio.durationSeconds * 1000.0,
+                                        outcome.preprocessMs, outcome.encoderMs, outcome.decoderMs, totalMs,
+                                        scores.wer, scores.cer, successPhase, outcome.utteranceId, null, asrBackend,
+                                        outcome.routedEngine, outcome.lidMethod, outcome.lidMs,
+                                        outcome.routingFallback, outcome.engineSwitchMs, outcome.confidenceMargin));
+                            }
+                        } else if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL.equals(asrBackend)
+                                && omnilingualRecognizer != null) {
+                            ExperimentalOmnilingualCtcRecognizer.Hypothesis hyp =
+                                    "auto".equals(c.mode)
+                                            ? omnilingualRecognizer.recognizeAuto(audio.samples, c.language1, c.language2)
+                                            : omnilingualRecognizer.recognize(audio.samples, c.language);
                             long totalMs = SystemClock.elapsedRealtime() - totalStart;
                             firstAttemptDone = true;
                             SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
                                     c.referenceLanguage, c.referenceText, hyp.text);
                             String successPhase = successPhase(phase, firstSuccessRecorded);
                             if (!firstSuccessRecorded) firstSuccessRecorded = true;
-                            // detected_language intentionally null — CTC has no language conditioning / LID.
                             results.add(new SpeechDiagnosticProtocol.Result(c, "success", hyp.language, hyp.text,
                                     audio.durationSeconds * 1000.0, hyp.timing.preprocessMs, hyp.timing.encoderMs,
                                     hyp.timing.decoderMs, totalMs, scores.wer, scores.cer, successPhase,
                                     hyp.timing.utteranceId, null, asrBackend));
                         } else if (mediumRecognizer != null) {
-                            ExperimentalWhisperMediumRecognizer.Hypothesis hyp;
-                            if ("auto".equals(c.mode)) {
-                                hyp = mediumRecognizer.recognizeAuto(audio.samples, c.language1, c.language2);
-                            } else {
-                                hyp = mediumRecognizer.recognize(audio.samples, c.language);
-                            }
+                            ExperimentalWhisperMediumRecognizer.Hypothesis hyp =
+                                    "auto".equals(c.mode)
+                                            ? mediumRecognizer.recognizeAuto(audio.samples, c.language1, c.language2)
+                                            : mediumRecognizer.recognize(audio.samples, c.language);
                             long totalMs = SystemClock.elapsedRealtime() - totalStart;
                             firstAttemptDone = true;
                             SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
@@ -198,22 +231,12 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                                     hyp.timing.decoderMs, totalMs, scores.wer, scores.cer, successPhase,
                                     hyp.timing.utteranceId, null, asrBackend));
                         } else {
-                            timingRef.set(null);
-                            recognitionRef.set(null);
-                            CountDownLatch done = new CountDownLatch(1);
-                            doneHolder[0] = done;
-                            smallRecognizer.stop();
-                            if ("auto".equals(c.mode)) {
-                                smallRecognizer.recognize(audio.samples, WalkieTalkieService.SPEECH_BEAM_SIZE,
-                                        c.language1, c.language2);
-                            } else {
-                                smallRecognizer.recognize(audio.samples, WalkieTalkieService.SPEECH_BEAM_SIZE, c.language);
-                            }
-                            if (!done.await(CASE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw new DiagnosticTimeout();
+                            RecognitionSample recognition = runSmall(smallRecognizer, audio.samples,
+                                    "auto".equals(c.mode), c.language, c.language1, c.language2,
+                                    timingRef, recognitionRef, doneHolder);
+                            TimingSample timing = timingRef.get();
                             long totalMs = SystemClock.elapsedRealtime() - totalStart;
                             firstAttemptDone = true;
-                            RecognitionSample recognition = recognitionRef.get();
-                            TimingSample timing = timingRef.get();
                             if (recognition == null || recognition.failed) {
                                 results.add(new SpeechDiagnosticProtocol.Result(c, "error", null, null,
                                         audio.durationSeconds * 1000.0, timing == null ? null : timing.preprocessMs,
@@ -277,12 +300,157 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
             if (mediumRecognizer != null) {
                 try { mediumRecognizer.close(); } catch (Exception ignored) { }
             }
-            if (omnilingualRecognizer != null) {
+            if (closeOmniInFinally && omnilingualRecognizer != null) {
                 try { omnilingualRecognizer.close(); } catch (Exception ignored) { }
             }
             finish(resultCode, summary);
             if ("nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) Process.killProcess(Process.myPid());
         }
+    }
+
+    private static HybridCaseOutcome runHybrid(SpeechDiagnosticProtocol.TestCase c, WavPcmReader.Audio audio,
+            String asrBackend, Recognizer smallRecognizer,
+            AtomicReference<TimingSample> timingRef, AtomicReference<RecognitionSample> recognitionRef,
+            CountDownLatch[] doneHolder, Context context,
+            ExperimentalOmnilingualCtcRecognizer[] omniSlot) throws Exception {
+
+        String detected;
+        String lidMethod;
+        Long lidMs = null;
+        Double margin = null;
+        RecognitionSample dualSample = null;
+        TimingSample dualTiming = null;
+
+        if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_MANUAL.equals(asrBackend)) {
+            detected = c.language;
+            lidMethod = HybridRoutingPolicy.LID_MANUAL;
+        } else {
+            long lidStart = SystemClock.elapsedRealtime();
+            dualSample = runSmall(smallRecognizer, audio.samples, true, null, c.language1, c.language2,
+                    timingRef, recognitionRef, doneHolder);
+            lidMs = SystemClock.elapsedRealtime() - lidStart;
+            dualTiming = timingRef.get();
+            if (dualSample == null || dualSample.failed) {
+                HybridCaseOutcome err = new HybridCaseOutcome();
+                err.error = dualSample == null ? "recognition_failed" : dualSample.error;
+                err.lidMethod = HybridRoutingPolicy.LID_WHISPER_DUAL;
+                err.lidMs = lidMs;
+                return err;
+            }
+            detected = HybridRoutingPolicy.pickDualLanguage(
+                    dualSample.language1, dualSample.confidence1, dualSample.language2, dualSample.confidence2);
+            margin = Math.abs(dualSample.confidence1 - dualSample.confidence2);
+            lidMethod = HybridRoutingPolicy.LID_WHISPER_DUAL;
+        }
+
+        if (!HybridRoutingPolicy.prefersOmnilingual(detected)) {
+            if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO.equals(asrBackend) && dualSample != null) {
+                HybridCaseOutcome out = new HybridCaseOutcome();
+                out.detectedLanguage = detected;
+                out.lidMethod = lidMethod;
+                out.lidMs = lidMs;
+                out.routedEngine = HybridRoutingPolicy.ENGINE_SMALL;
+                out.confidenceMargin = margin;
+                out.text = dualSample.text;
+                out.utteranceId = dualTiming == null ? null : dualTiming.utteranceId;
+                out.preprocessMs = dualTiming == null ? null : dualTiming.preprocessMs;
+                out.encoderMs = dualTiming == null ? null : dualTiming.encoderMs;
+                out.decoderMs = dualTiming == null ? null : dualTiming.decoderMs;
+                return out;
+            }
+            return runSmallEngine(detected, lidMethod, lidMs, margin, null, null,
+                    smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+        }
+
+        Long switchMs = null;
+        if (omniSlot[0] == null) {
+            long sw = SystemClock.elapsedRealtime();
+            try {
+                omniSlot[0] = new ExperimentalOmnilingualCtcRecognizer(context);
+            } catch (Exception e) {
+                return runSmallEngine(detected, lidMethod, lidMs, margin,
+                        HybridRoutingPolicy.FALLBACK_OMNI_MISSING, null,
+                        smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+            }
+            switchMs = SystemClock.elapsedRealtime() - sw;
+        }
+
+        try {
+            ExperimentalOmnilingualCtcRecognizer.Hypothesis hyp =
+                    omniSlot[0].recognize(audio.samples, "fa");
+            String fallback = null;
+            if (HybridRoutingPolicy.isBlankTranscript(hyp.text)) {
+                fallback = HybridRoutingPolicy.FALLBACK_OMNI_EMPTY;
+            } else if (HybridRoutingPolicy.unexpectedPersianOmniTranscript(hyp.text)) {
+                fallback = HybridRoutingPolicy.FALLBACK_OMNI_UNEXPECTED_SCRIPT;
+            }
+            if (fallback != null) {
+                return runSmallEngine(detected, lidMethod, lidMs, margin, fallback, switchMs,
+                        smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+            }
+            HybridCaseOutcome out = new HybridCaseOutcome();
+            out.detectedLanguage = detected;
+            out.lidMethod = lidMethod;
+            out.lidMs = lidMs;
+            out.routedEngine = HybridRoutingPolicy.ENGINE_OMNI;
+            out.engineSwitchMs = switchMs;
+            out.confidenceMargin = margin;
+            out.text = hyp.text;
+            out.utteranceId = hyp.timing.utteranceId;
+            out.preprocessMs = hyp.timing.preprocessMs;
+            out.encoderMs = hyp.timing.encoderMs;
+            out.decoderMs = hyp.timing.decoderMs;
+            return out;
+        } catch (Exception e) {
+            return runSmallEngine(detected, lidMethod, lidMs, margin,
+                    HybridRoutingPolicy.FALLBACK_OMNI_ERROR, switchMs,
+                    smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+        }
+    }
+
+    private static HybridCaseOutcome runSmallEngine(String detected, String lidMethod, Long lidMs,
+            Double margin, String fallback, Long switchMs, Recognizer smallRecognizer, WavPcmReader.Audio audio,
+            AtomicReference<TimingSample> timingRef, AtomicReference<RecognitionSample> recognitionRef,
+            CountDownLatch[] doneHolder) throws Exception {
+        RecognitionSample recognition = runSmall(smallRecognizer, audio.samples, false, detected, null, null,
+                timingRef, recognitionRef, doneHolder);
+        TimingSample timing = timingRef.get();
+        HybridCaseOutcome out = new HybridCaseOutcome();
+        out.detectedLanguage = detected;
+        out.lidMethod = lidMethod;
+        out.lidMs = lidMs;
+        out.routedEngine = HybridRoutingPolicy.ENGINE_SMALL;
+        out.routingFallback = fallback;
+        out.engineSwitchMs = switchMs;
+        out.confidenceMargin = margin;
+        if (recognition == null || recognition.failed) {
+            out.error = recognition == null ? "recognition_failed" : recognition.error;
+        } else {
+            out.text = recognition.text;
+            out.utteranceId = timing == null ? null : timing.utteranceId;
+            out.preprocessMs = timing == null ? null : timing.preprocessMs;
+            out.encoderMs = timing == null ? null : timing.encoderMs;
+            out.decoderMs = timing == null ? null : timing.decoderMs;
+        }
+        return out;
+    }
+
+    private static RecognitionSample runSmall(Recognizer smallRecognizer, float[] samples, boolean auto,
+            String language, String language1, String language2,
+            AtomicReference<TimingSample> timingRef, AtomicReference<RecognitionSample> recognitionRef,
+            CountDownLatch[] doneHolder) throws Exception {
+        timingRef.set(null);
+        recognitionRef.set(null);
+        CountDownLatch done = new CountDownLatch(1);
+        doneHolder[0] = done;
+        smallRecognizer.stop();
+        if (auto) {
+            smallRecognizer.recognize(samples, WalkieTalkieService.SPEECH_BEAM_SIZE, language1, language2);
+        } else {
+            smallRecognizer.recognize(samples, WalkieTalkieService.SPEECH_BEAM_SIZE, language);
+        }
+        if (!done.await(CASE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw new DiagnosticTimeout();
+        return recognitionRef.get();
     }
 
     private static String successPhase(String attemptPhase, boolean firstSuccessRecorded) {
@@ -329,12 +497,27 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
     private static final class RecognitionSample {
         final String text;
         final String language;
+        final double confidence;
+        final String language1;
+        final double confidence1;
+        final String language2;
+        final double confidence2;
         final boolean failed;
         final String error;
 
-        RecognitionSample(String text, String language) {
+        RecognitionSample(String text, String language, double confidence) {
+            this(text, language, confidence, language, confidence, null, Double.NEGATIVE_INFINITY);
+        }
+
+        RecognitionSample(String text, String language, double confidence,
+                String language1, double confidence1, String language2, double confidence2) {
             this.text = text;
             this.language = language;
+            this.confidence = confidence;
+            this.language1 = language1;
+            this.confidence1 = confidence1;
+            this.language2 = language2;
+            this.confidence2 = confidence2;
             this.failed = false;
             this.error = null;
         }
@@ -342,10 +525,31 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
         private RecognitionSample(String error) {
             this.text = null;
             this.language = null;
+            this.confidence = Double.NEGATIVE_INFINITY;
+            this.language1 = null;
+            this.confidence1 = Double.NEGATIVE_INFINITY;
+            this.language2 = null;
+            this.confidence2 = Double.NEGATIVE_INFINITY;
             this.failed = true;
             this.error = error;
         }
 
         static RecognitionSample error(String error) { return new RecognitionSample(error); }
+    }
+
+    private static final class HybridCaseOutcome {
+        String text;
+        String detectedLanguage;
+        String routedEngine;
+        String lidMethod;
+        Long lidMs;
+        String routingFallback;
+        Long engineSwitchMs;
+        Double confidenceMargin;
+        Long preprocessMs;
+        Long encoderMs;
+        Long decoderMs;
+        String utteranceId;
+        String error;
     }
 }

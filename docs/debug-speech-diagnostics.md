@@ -54,8 +54,10 @@ Optional root field `asr_backend`:
 | `production_small` (default) | Production Whisper Small graphs |
 | `experimental_medium_int8` | Debug Medium INT8 (private model dir); see `docs/experimental-whisper-medium-int8.md` |
 | `experimental_omnilingual_ctc_int8` | Debug Omnilingual CTC 300M v2 INT8 (private model dir); see `docs/experimental-omnilingual-ctc-int8.md` |
+| `experimental_hybrid_manual` | FA→Omni, else Small; `mode=single` only; see `docs/experimental-hybrid-asr-routing.md` |
+| `experimental_hybrid_auto` | Whisper dual LID then FA→Omni else Small; `mode=auto` only |
 
-Only one backend is initialized per diagnostic process. Omnilingual ignores forced/auto language codes for decoding and reports `detected_language` as null (LID unavailable).
+Hybrid keeps Small loaded and lazy-caches Omnilingual. Omnilingual-only ignores language codes and reports `detected_language` as null.
 
 ### Automatic mode scope (important)
 

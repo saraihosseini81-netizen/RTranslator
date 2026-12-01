@@ -79,6 +79,43 @@ public class SpeechDiagnosticProtocolTest {
                     + "\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}");
             fail("bad backend accepted");
         } catch (IllegalArgumentException expected) { }
+
+        String hybridManual = "{\"non_private\":true,\"asr_backend\":\"experimental_hybrid_manual\",\"cases\":[{"
+                + "\"id\":\"a\",\"mode\":\"single\",\"language\":\"fa\",\"reference_language\":\"fa\","
+                + "\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}";
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_MANUAL,
+                SpeechDiagnosticProtocol.parseRequest(hybridManual).asrBackend);
+        String hybridAuto = "{\"non_private\":true,\"asr_backend\":\"experimental_hybrid_auto\",\"cases\":[{"
+                + "\"id\":\"a\",\"mode\":\"auto\",\"languages\":[\"fa\",\"fi\"],\"reference_language\":\"fa\","
+                + "\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}";
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO,
+                SpeechDiagnosticProtocol.parseRequest(hybridAuto).asrBackend);
+        try {
+            SpeechDiagnosticProtocol.parseRequest(
+                    "{\"non_private\":true,\"asr_backend\":\"experimental_hybrid_manual\",\"cases\":[{"
+                            + "\"id\":\"a\",\"mode\":\"auto\",\"languages\":[\"fa\",\"fi\"],"
+                            + "\"reference_language\":\"fa\",\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}");
+            fail("manual hybrid accepted auto case");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            SpeechDiagnosticProtocol.parseRequest(
+                    "{\"non_private\":true,\"asr_backend\":\"experimental_hybrid_auto\",\"cases\":[{"
+                            + "\"id\":\"a\",\"mode\":\"single\",\"language\":\"fa\","
+                            + "\"reference_language\":\"fa\",\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}");
+            fail("auto hybrid accepted single case");
+        } catch (IllegalArgumentException expected) { }
+        String encodedHybrid = SpeechDiagnosticProtocol.encode(Collections.singletonList(
+                new SpeechDiagnosticProtocol.Result(
+                        SpeechDiagnosticProtocol.parseRequest(hybridManual).cases.get(0),
+                        "success", "fa", "سلام", 1000.0, 1L, 200L, 50L, 260L, 0.0, 0.0,
+                        "cold_first_success", "u-h", null,
+                        SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_MANUAL,
+                        "experimental_omnilingual_ctc_int8", "manual_language", 0L, null, 120L, null)),
+                800L, SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_MANUAL);
+        JsonObject hybridRoot = JsonParser.parseString(encodedHybrid).getAsJsonObject();
+        assertTrue(hybridRoot.get("methodology").getAsString().contains("hybrid_manual"));
+        assertEquals("experimental_omnilingual_ctc_int8",
+                hybridRoot.getAsJsonArray("results").get(0).getAsJsonObject().get("routed_engine").getAsString());
     }
 
     @Test public void acceptsAutoLanguagePairsAndRejectsUnsafeRequests() {

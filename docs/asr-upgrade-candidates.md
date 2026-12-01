@@ -108,11 +108,13 @@ An **isolated debug-only** sherpa-onnx Whisper Medium multilingual INT8 path is 
 
 **Phase 8C.2 device results (S21 Ultra, offline):** Omnilingual FA WER ~30% (vs Small ~58%, Medium ~37%) with median latency ~2.8 s and PSS ~0.56–0.76 GB. FI/EN WER worse than Small. LID unavailable. **Do not promote to production yet** — see `phase8c2_omnilingual_decision_fa.md`. Docs: `docs/experimental-omnilingual-ctc-int8.md`.
 
+**Phase 8C.3:** experimental hybrid FA→Omni / else Small + Whisper-dual auto LID — see `docs/experimental-hybrid-asr-routing.md` (device decision after benchmark).
+
 ## Feasibility ranking for this project (estimates)
 
 1. **Near-term:** Whisper Small + harness baseline + optional decoding policy experiments (no weight change).
 2. **Whisper Medium multilingual INT8 (sherpa experimental):** accuracy win confirmed; **rejected as production default** due to latency/RAM on Exynos CPU (8C.1).
-3. **Omnilingual CTC 300M v2 INT8:** strong Persian + latency/RAM on device (8C.2); **not production yet** (no LID; fi/en regression vs Small). Next gate: genuine offline LID / hybrid routing.
+3. **Omnilingual CTC 300M v2 INT8 + hybrid routing (8C.2/8C.3):** Persian win retained via manual/auto hybrid experiment; production enablement blocked until LID/auto targets verified on device.
 4. **Accuracy-oriented alternative track:** Qwen3-ASR 0.6B INT8 via sherpa-onnx — large decoder INT8 (~721 MB), high integration cost; verify license. **Not downloaded in 8C.2.**
 5. **Aspirational:** Large-v3-Turbo INT8 on CPU if needed later; avoid Snapdragon-only QNN on Exynos.
 6. **Avoid as sole replacement:** Persian-only fine-tunes without a language router.
