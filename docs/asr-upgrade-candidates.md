@@ -65,18 +65,17 @@ Official references:
 
 | Item | Notes |
 | --- | --- |
-| Exact variant | `omniASR_CTC_300M_v2` (Meta); sherpa-onnx package example: `sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-v2-int8-2026-02-05` (~235 MB archive reported) |
+| Exact variant | `omniASR_CTC_300M_v2` (Meta); verified package `sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-v2-int8-2026-02-05` from k2-fsa release |
 | Source / license | Apache-2.0 ([facebookresearch/omnilingual-asr](https://github.com/facebookresearch/omnilingual-asr)) |
-| Coverage | 1600+ languages; languages use `{lang}_{script}` IDs (e.g. `eng_Latn`). Persian/Finnish are in the omnilingual language set (**verify exact codes `fas_*` / `fin_*` against `supported_langs` before integration**) |
-| Size | FP32 download ~1.3 GiB; INT8 ONNX ~235–328 MB class (**published**) |
-| Runtime | fairseq2 reference upstream; production Android path realistically **sherpa-onnx** CTC omnilingual API — **not** RTranslator Whisper graphs |
-| Android ARM64 | sherpa-onnx Android builds exist upstream; **not integrated here** |
-| Quantization | INT8 CTC ONNX available via sherpa-onnx / community ONNX ports |
-| LID / language conditioning | CTC suite does **not** support language conditioning or context examples (Meta docs). Transcription is automatic; wrong-script failures possible on short clips (**external reports**) |
-| Memory | Desktop inference VRAM ~2 GiB BF16 on A100 for 300M (**upstream table**). Android PSS **unmeasured**; INT8 should be lower than FP32 |
-| Integration complexity | **Very high** vs current Whisper path: new frontend, CTC decode, tokens, no dual-language Whisper beam path |
-| Latency | Upstream claims high RTF on A100; Exynos CPU RTF **unknown** |
-| Exynos 2100 | Plausible for INT8 size; requires new runtime work and on-device proof |
+| Coverage | 1600+ languages with `{lang}_{script}` IDs (`eng_Latn`, `fas_Arab`, `fin_Latn` in Meta set). CTC does not take language IDs as decode inputs |
+| Size | Verified on-disk `model.int8.onnx` **≈349 MiB** (365 841 453 bytes) |
+| Runtime | **ORT-only experimental diagnostic** as of 8C.2 (`ExperimentalOmnilingualCtcRecognizer`) — no sherpa JNI |
+| Android ARM64 | Same ORT CPU stack as Whisper (**device screening in 8C.2**) |
+| Quantization | Official sherpa INT8 ONNX export |
+| LID / language conditioning | None; diagnostics report `detected_language=null` |
+| Memory / latency | See Phase 8C.2 device results (not estimates once measured) |
+| Integration complexity | Moderate for diagnostics (single ONNX + CTC greedy); high for WalkieTalkie production (no forced-language dual path) |
+| Docs | `docs/experimental-omnilingual-ctc-int8.md` |
 
 ## 5) Qwen3-ASR 0.6B INT8
 
@@ -105,13 +104,17 @@ Official references:
 
 An **isolated debug-only** sherpa-onnx Whisper Medium multilingual INT8 path is documented in `docs/experimental-whisper-medium-int8.md`. Production default remains Small. Medium weights are never committed to git and must not replace `Whisper_*.onnx`.
 
+**Paired offline FLEURS on S21 Ultra (2026-12-01):** Medium cut FA WER ~58%→~37% and improved fi/en + auto LID, but total latency ~9–14× worse (~5 s→~40–75 s forced; auto ~106 s) and PSS ~1.7 GB. **Decision: do not promote Medium to production.** Details: `C:\RTranslatorTests\speech-benchmark\results\phase8c1_medium_decision_fa.md`.
+
+**Phase 8C.2:** isolated Omnilingual CTC 300M v2 INT8 diagnostic path — see `docs/experimental-omnilingual-ctc-int8.md` (device decision after screening/benchmark).
+
 ## Feasibility ranking for this project (estimates)
 
 1. **Near-term:** Whisper Small + harness baseline + optional decoding policy experiments (no weight change).
-2. **Next prototype after baseline:** Whisper Medium multilingual INT8 (re-export or sherpa path) — **in experimental diagnostics as of 8C.1**.
-3. **Strong multilingual alternative track:** Omnilingual CTC 300M INT8 via sherpa-onnx — excellent language coverage, but **no language conditioning** and full Recognizer rewrite.
-4. **Accuracy-oriented alternative track:** Qwen3-ASR 0.6B INT8 via sherpa-onnx — large decoder INT8 (~721 MB), high integration cost; verify license.
-5. **Aspirational:** Large-v3-Turbo INT8 on CPU if Medium still fails Persian and RAM allows; avoid Snapdragon-only QNN on Exynos.
+2. **Whisper Medium multilingual INT8 (sherpa experimental):** accuracy win confirmed; **rejected as production default** due to latency/RAM on Exynos CPU (8C.1).
+3. **Omnilingual CTC 300M v2 INT8:** ORT-only experimental diagnostic in 8C.2; no language conditioning; production suitability pending device results.
+4. **Accuracy-oriented alternative track:** Qwen3-ASR 0.6B INT8 via sherpa-onnx — large decoder INT8 (~721 MB), high integration cost; verify license. **Not downloaded in 8C.2.**
+5. **Aspirational:** Large-v3-Turbo INT8 on CPU if needed later; avoid Snapdragon-only QNN on Exynos.
 6. **Avoid as sole replacement:** Persian-only fine-tunes without a language router.
 
 ## Required before any upgrade

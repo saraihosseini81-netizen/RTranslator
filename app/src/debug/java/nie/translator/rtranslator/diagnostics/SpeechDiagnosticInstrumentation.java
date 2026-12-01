@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import nie.translator.rtranslator.BuildConfig;
 import nie.translator.rtranslator.Global;
+import nie.translator.rtranslator.diagnostics.experimental.ExperimentalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
 import nie.translator.rtranslator.voice_translation._walkie_talkie_mode._walkie_talkie.WalkieTalkieService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApi;
@@ -29,8 +30,8 @@ import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recogn
 
 /**
  * Runs only user-supplied, non-private WAV samples in a separate debug process.
- * Supports production Whisper Small (default) or experimental Medium INT8 via asr_backend.
- * Never loads both ASR backends at once.
+ * Supports production Whisper Small (default), experimental Medium INT8, or Omnilingual CTC INT8
+ * via asr_backend. Never loads more than one ASR backend at once.
  */
 public final class SpeechDiagnosticInstrumentation extends Instrumentation {
     private static final long INIT_TIMEOUT_SECONDS = 180;
@@ -45,6 +46,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
         RecognizerListener singleListener = null;
         RecognizerMultiListener multiListener = null;
         ExperimentalWhisperMediumRecognizer mediumRecognizer = null;
+        ExperimentalOmnilingualCtcRecognizer omnilingualRecognizer = null;
         String asrBackend = SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL;
         try {
             if (!BuildConfig.DEBUG || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
@@ -81,6 +83,14 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                     long initStart = SystemClock.elapsedRealtime();
                     try {
                         mediumRecognizer = new ExperimentalWhisperMediumRecognizer(getTargetContext());
+                    } catch (Exception e) {
+                        initialError = "initialization_failed";
+                    }
+                    initializationMs = SystemClock.elapsedRealtime() - initStart;
+                } else if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL.equals(asrBackend)) {
+                    long initStart = SystemClock.elapsedRealtime();
+                    try {
+                        omnilingualRecognizer = new ExperimentalOmnilingualCtcRecognizer(getTargetContext());
                     } catch (Exception e) {
                         initialError = "initialization_failed";
                     }
@@ -152,7 +162,25 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                         }
                         WavPcmReader.Audio audio = WavPcmReader.read(wavFile);
                         long totalStart = SystemClock.elapsedRealtime();
-                        if (mediumRecognizer != null) {
+                        if (omnilingualRecognizer != null) {
+                            ExperimentalOmnilingualCtcRecognizer.Hypothesis hyp;
+                            if ("auto".equals(c.mode)) {
+                                hyp = omnilingualRecognizer.recognizeAuto(audio.samples, c.language1, c.language2);
+                            } else {
+                                hyp = omnilingualRecognizer.recognize(audio.samples, c.language);
+                            }
+                            long totalMs = SystemClock.elapsedRealtime() - totalStart;
+                            firstAttemptDone = true;
+                            SpeechErrorMetrics.Scores scores = SpeechErrorMetrics.score(
+                                    c.referenceLanguage, c.referenceText, hyp.text);
+                            String successPhase = successPhase(phase, firstSuccessRecorded);
+                            if (!firstSuccessRecorded) firstSuccessRecorded = true;
+                            // detected_language intentionally null — CTC has no language conditioning / LID.
+                            results.add(new SpeechDiagnosticProtocol.Result(c, "success", hyp.language, hyp.text,
+                                    audio.durationSeconds * 1000.0, hyp.timing.preprocessMs, hyp.timing.encoderMs,
+                                    hyp.timing.decoderMs, totalMs, scores.wer, scores.cer, successPhase,
+                                    hyp.timing.utteranceId, null, asrBackend));
+                        } else if (mediumRecognizer != null) {
                             ExperimentalWhisperMediumRecognizer.Hypothesis hyp;
                             if ("auto".equals(c.mode)) {
                                 hyp = mediumRecognizer.recognizeAuto(audio.samples, c.language1, c.language2);
@@ -248,6 +276,9 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
             }
             if (mediumRecognizer != null) {
                 try { mediumRecognizer.close(); } catch (Exception ignored) { }
+            }
+            if (omnilingualRecognizer != null) {
+                try { omnilingualRecognizer.close(); } catch (Exception ignored) { }
             }
             finish(resultCode, summary);
             if ("nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) Process.killProcess(Process.myPid());

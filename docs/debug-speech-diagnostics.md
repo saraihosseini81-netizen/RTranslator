@@ -47,9 +47,19 @@ This interface exists only in the debug APK. Run it only with synthetic, non-pri
 
 Supported language codes: `fa`, `fi`, `en`.
 
+Optional root field `asr_backend`:
+
+| Value | Meaning |
+| --- | --- |
+| `production_small` (default) | Production Whisper Small graphs |
+| `experimental_medium_int8` | Debug Medium INT8 (private model dir); see `docs/experimental-whisper-medium-int8.md` |
+| `experimental_omnilingual_ctc_int8` | Debug Omnilingual CTC 300M v2 INT8 (private model dir); see `docs/experimental-omnilingual-ctc-int8.md` |
+
+Only one backend is initialized per diagnostic process. Omnilingual ignores forced/auto language codes for decoding and reports `detected_language` as null (LID unavailable).
+
 ### Automatic mode scope (important)
 
-`mode=auto` exercises the **Whisper dual-language confidence path** only: both language codes are passed to `Recognizer.recognize(...)`, and the higher Whisper confidence candidate is selected.
+For Whisper backends, `mode=auto` exercises the **Whisper dual-language confidence path** only: both language codes are passed to `Recognizer.recognize(...)` (or Medium sequential dual), and the higher confidence candidate is selected.
 
 This is **not** the complete production WalkieTalkie automatic path, which additionally may call Mozilla `detectLanguage` and then translation routing. Diagnostic timings must not be attributed to translation/TTS events.
 

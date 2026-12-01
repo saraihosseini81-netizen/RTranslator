@@ -51,6 +51,23 @@ public class SpeechDiagnosticProtocolTest {
                 + "\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}";
         SpeechDiagnosticProtocol.Request req = SpeechDiagnosticProtocol.parseRequest(medium);
         assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM, req.asrBackend);
+        String omni = "{\"non_private\":true,\"asr_backend\":\"experimental_omnilingual_ctc_int8\",\"cases\":[{"
+                + "\"id\":\"a\",\"mode\":\"single\",\"language\":\"fa\",\"reference_language\":\"fa\","
+                + "\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}";
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL,
+                SpeechDiagnosticProtocol.parseRequest(omni).asrBackend);
+        String encodedOmni = SpeechDiagnosticProtocol.encode(Collections.singletonList(
+                new SpeechDiagnosticProtocol.Result(
+                        SpeechDiagnosticProtocol.parseRequest(omni).cases.get(0),
+                        "success", null, "سلام", 1000.0, 1L, 200L, 50L, 260L, 0.0, 0.0,
+                        "cold_first_success", "u-omni", null,
+                        SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL)), 900L,
+                SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL);
+        JsonObject omniRoot = JsonParser.parseString(encodedOmni).getAsJsonObject();
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL,
+                omniRoot.get("asr_backend").getAsString());
+        assertTrue(omniRoot.get("methodology").getAsString().contains("lid_unavailable"));
+        assertTrue(omniRoot.getAsJsonArray("results").get(0).getAsJsonObject().get("detected_language").isJsonNull());
         String def = "{\"non_private\":true,\"cases\":[{\"id\":\"a\",\"mode\":\"single\",\"language\":\"en\","
                 + "\"reference_language\":\"en\",\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}";
         assertEquals(SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL,

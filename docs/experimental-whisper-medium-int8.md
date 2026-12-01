@@ -53,3 +53,19 @@ Tensor names, KV-cache layout, detokenizer, and batch dual-decode differ. Replac
 | Beam | WalkieTalkie beam=1 greedy-equivalent | Explicit greedy |
 
 No benchmark-specific decoding hacks or hardcoded sentence fixes.
+
+## Device benchmark (Phase 8C.1 — offline FLEURS paired)
+
+Device: Galaxy S21 Ultra, airplane mode, Wi‑Fi/data off. Commit APK `54f04a8`. Full numeric dump: `C:\RTranslatorTests\speech-benchmark\results\medium_vs_small_paired_summary.json`. Persian decision: `phase8c1_medium_decision_fa.md` in the same folder.
+
+| Lang | Small WER mean | Medium WER mean | Small total med | Medium total med |
+| --- | ---: | ---: | ---: | ---: |
+| fa | 58.2% | 37.5% | 5.5 s | 75.6 s |
+| fi | 29.7% | 14.6% | 5.3 s | 57.1 s |
+| en | 11.4% | 5.0% | 4.5 s | 42.0 s |
+
+Auto LID: Small 90% → Medium 100%; auto total med ~7.7 s → ~106 s. Diagnostic PSS: Small ~1.0 GB → Medium ~1.7 GB.
+
+### Decision
+
+**Do not replace production Small.** Medium is more accurate but ~9–14× slower and heavier in RAM; keep it debug/diagnostics-only.

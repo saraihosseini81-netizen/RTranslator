@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import nie.translator.rtranslator.diagnostics.experimental.ExperimentalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
 
 /** Input and output contain only explicitly provided non-private speech diagnostic data. */
@@ -24,6 +25,8 @@ final class SpeechDiagnosticProtocol {
     static final int MAX_CASES = 100;
     static final String BACKEND_PRODUCTION_SMALL = "production_small";
     static final String BACKEND_EXPERIMENTAL_MEDIUM = ExperimentalWhisperMediumRecognizer.BACKEND_ID;
+    static final String BACKEND_EXPERIMENTAL_OMNILINGUAL =
+            ExperimentalOmnilingualCtcRecognizer.BACKEND_ID;
 
     static String decode(byte[] bytes) throws CharacterCodingException {
         if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("request_too_large");
@@ -121,7 +124,9 @@ final class SpeechDiagnosticProtocol {
                 throw new IllegalArgumentException("invalid_asr_backend");
             }
             backend = rootObj.get("asr_backend").getAsString().toLowerCase(Locale.ROOT);
-            if (!BACKEND_PRODUCTION_SMALL.equals(backend) && !BACKEND_EXPERIMENTAL_MEDIUM.equals(backend)) {
+            if (!BACKEND_PRODUCTION_SMALL.equals(backend)
+                    && !BACKEND_EXPERIMENTAL_MEDIUM.equals(backend)
+                    && !BACKEND_EXPERIMENTAL_OMNILINGUAL.equals(backend)) {
                 throw new IllegalArgumentException("invalid_asr_backend");
             }
         }
@@ -193,13 +198,21 @@ final class SpeechDiagnosticProtocol {
 
     static String encode(List<Result> results, Long initializationMs, String asrBackend) {
         JsonObject root = new JsonObject();
-        root.addProperty("methodology",
-                "auto_mode_uses_whisper_dual_language_confidence_only_not_full_walkietalkie_detectLanguage");
-        root.addProperty("asr_backend", asrBackend == null ? BACKEND_PRODUCTION_SMALL : asrBackend);
-        if (BACKEND_EXPERIMENTAL_MEDIUM.equals(asrBackend)) {
+        String backend = asrBackend == null ? BACKEND_PRODUCTION_SMALL : asrBackend;
+        if (BACKEND_EXPERIMENTAL_OMNILINGUAL.equals(backend)) {
+            root.addProperty("methodology",
+                    "omnilingual_ctc_greedy_blank0_no_whisper_language_tokens_detected_language_unavailable");
             root.addProperty("experimental_notes",
-                    "medium_int8_sherpa_greedy_sequential_dual_not_drop_in_for_production_small_graphs");
+                    "omnilingual_ctc_300m_v2_int8_ort_only_no_language_conditioning_lid_unavailable");
+        } else {
+            root.addProperty("methodology",
+                    "auto_mode_uses_whisper_dual_language_confidence_only_not_full_walkietalkie_detectLanguage");
+            if (BACKEND_EXPERIMENTAL_MEDIUM.equals(backend)) {
+                root.addProperty("experimental_notes",
+                        "medium_int8_sherpa_greedy_sequential_dual_not_drop_in_for_production_small_graphs");
+            }
         }
+        root.addProperty("asr_backend", backend);
         if (initializationMs != null) root.addProperty("initialization_ms", initializationMs);
         root.add("results", GSON.toJsonTree(results));
         return GSON.toJson(root);
