@@ -41,3 +41,16 @@ Threshold: confidence margin `0` (same as WalkieTalkie higher-or-equal). **No he
 ## Result extras
 
 `routed_engine`, `lid_method`, `lid_ms`, `routing_fallback`, `engine_switch_ms`, `whisper_confidence_margin`.
+
+## Device results (Phase 8C.3)
+
+APK `22f2b07`, S21 Ultra offline. Full dump: `C:\RTranslatorTests\speech-benchmark\results\hybrid_phase8c3_summary.json`. Persian decision: `phase8c3_hybrid_decision_fa.md`.
+
+| Mode | FA WER / med latency | FI / EN | Auto LID | Notes |
+| --- | --- | --- | --- | --- |
+| Hybrid manual | 30.0% / 2.8 s | matches Small | n/a | Engines 20/20 correct; no Omni fallbacks |
+| Hybrid auto | mixed; med total ~12 s | pair-dependent | **90%** | P95 ~32 s; fa→fi confusions; peak PSS ~1.7 GB |
+
+### Decision
+
+**Do not enable hybrid in production.** Manual hybrid is promising when the UI language is known. Keep production automatic path on Whisper Small until spoken LID ≥~95% without large dual+Omni latency spikes.
