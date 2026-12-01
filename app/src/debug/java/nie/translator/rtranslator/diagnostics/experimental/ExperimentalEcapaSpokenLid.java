@@ -33,15 +33,30 @@ public final class ExperimentalEcapaSpokenLid implements AutoCloseable {
     public static final int MAX_SAMPLES = 10 * SAMPLE_RATE;
     public static final int MIN_SAMPLES = SAMPLE_RATE; // 1 s
     /**
-     * A priori untuned log-prob margin within the selected pair.
+     * Utterances shorter than this use Phase 8C.5 short-adaptive abstention
+     * (thresholds frozen on calibration split only; not refit on final eval).
+     */
+    public static final int SHORT_ADAPTIVE_SAMPLES = 3 * SAMPLE_RATE;
+    /**
+     * A priori untuned log-prob margin within the selected pair (full utterances).
      * Not fit on the evaluation set.
      */
     public static final double PAIR_MARGIN_LOGP = 0.5;
     /**
      * A priori untuned: if unrestricted top language is outside the pair and its
-     * probability exceeds the pair-best by this linear gap, abstain as out-of-pair.
+     * probability exceeds the pair-best by this linear gap, abstain as out-of-pair
+     * (full utterances).
      */
     public static final double OUT_OF_PAIR_PROB_GAP = 0.15;
+    /** Short-adaptive: RMS below this → abstain as silence (cal-frozen). */
+    public static final double SHORT_SILENCE_RMS = 0.003;
+    /** Short-adaptive pair margin (cal-frozen; same numeric value as a priori). */
+    public static final double SHORT_PAIR_MARGIN_LOGP = 0.5;
+    /**
+     * Short-adaptive: if open-set top is outside the pair, require at least this
+     * pair log-prob margin before accepting (cal-frozen for zero cal wrongs).
+     */
+    public static final double SHORT_OUT_OF_PAIR_MARGIN_LOGP = 1.0;
 
     public static final class Decision {
         public final String predictedLanguage; // null if abstained
@@ -50,14 +65,26 @@ public final class ExperimentalEcapaSpokenLid implements AutoCloseable {
         public final double predictedProbability;
         public final double globalTopProbability;
         public final boolean abstained;
-        public final String abstainReason; // null | pair_margin | out_of_pair | short_audio
+        /** null | pair_margin | out_of_pair | short_audio | silence */
+        public final String abstainReason;
         public final long preprocessMs;
         public final long inferMs;
         public final Map<String, Double> pairLogps;
+        public final boolean shortAdaptive;
+        public final double inputRms;
 
         public Decision(String predictedLanguage, String globalTopLanguage, double pairMarginLogp,
                 double predictedProbability, double globalTopProbability, boolean abstained,
                 String abstainReason, long preprocessMs, long inferMs, Map<String, Double> pairLogps) {
+            this(predictedLanguage, globalTopLanguage, pairMarginLogp, predictedProbability,
+                    globalTopProbability, abstained, abstainReason, preprocessMs, inferMs, pairLogps,
+                    false, 0.0);
+        }
+
+        public Decision(String predictedLanguage, String globalTopLanguage, double pairMarginLogp,
+                double predictedProbability, double globalTopProbability, boolean abstained,
+                String abstainReason, long preprocessMs, long inferMs, Map<String, Double> pairLogps,
+                boolean shortAdaptive, double inputRms) {
             this.predictedLanguage = predictedLanguage;
             this.globalTopLanguage = globalTopLanguage;
             this.pairMarginLogp = pairMarginLogp;
@@ -68,6 +95,8 @@ public final class ExperimentalEcapaSpokenLid implements AutoCloseable {
             this.preprocessMs = preprocessMs;
             this.inferMs = inferMs;
             this.pairLogps = pairLogps;
+            this.shortAdaptive = shortAdaptive;
+            this.inputRms = inputRms;
         }
     }
 
@@ -116,6 +145,8 @@ public final class ExperimentalEcapaSpokenLid implements AutoCloseable {
             long preStart = SystemClock.elapsedRealtime();
             float[] window = prepareWindow(pcm16kMono);
             boolean shortAudio = pcm16kMono == null || pcm16kMono.length < MIN_SAMPLES;
+            boolean shortAdaptive = pcm16kMono != null && pcm16kMono.length < SHORT_ADAPTIVE_SAMPLES;
+            double inputRms = rms(pcm16kMono);
             long preprocessMs = SystemClock.elapsedRealtime() - preStart;
 
             OnnxTensor input = OnnxTensor.createTensor(env, FloatBuffer.wrap(window),
@@ -142,25 +173,40 @@ public final class ExperimentalEcapaSpokenLid implements AutoCloseable {
                 pairLogps.put(language2, (double) logp[i2]);
                 boolean firstBetter = logp[i1] >= logp[i2];
                 String pairBest = firstBetter ? language1 : language2;
-                String pairSecond = firstBetter ? language2 : language1;
                 double margin = Math.abs(logp[i1] - logp[i2]);
                 double pairBestProb = probs[labelIndex.get(pairBest)];
+                boolean openOutsidePair = !globalLabel.equals(language1) && !globalLabel.equals(language2);
 
                 if (shortAudio) {
                     return new Decision(null, globalLabel, margin, pairBestProb, globalProb, true,
-                            "short_audio", preprocessMs, inferMs, pairLogps);
+                            "short_audio", preprocessMs, inferMs, pairLogps, shortAdaptive, inputRms);
                 }
-                if (!globalLabel.equals(language1) && !globalLabel.equals(language2)
-                        && (globalProb - pairBestProb) > OUT_OF_PAIR_PROB_GAP) {
+                if (shortAdaptive) {
+                    if (inputRms < SHORT_SILENCE_RMS) {
+                        return new Decision(null, globalLabel, margin, pairBestProb, globalProb, true,
+                                "silence", preprocessMs, inferMs, pairLogps, true, inputRms);
+                    }
+                    if (openOutsidePair && margin < SHORT_OUT_OF_PAIR_MARGIN_LOGP) {
+                        return new Decision(null, globalLabel, margin, pairBestProb, globalProb, true,
+                                "out_of_pair", preprocessMs, inferMs, pairLogps, true, inputRms);
+                    }
+                    if (margin < SHORT_PAIR_MARGIN_LOGP) {
+                        return new Decision(null, globalLabel, margin, pairBestProb, globalProb, true,
+                                "pair_margin", preprocessMs, inferMs, pairLogps, true, inputRms);
+                    }
+                    return new Decision(pairBest, globalLabel, margin, pairBestProb, globalProb, false,
+                            null, preprocessMs, inferMs, pairLogps, true, inputRms);
+                }
+                if (openOutsidePair && (globalProb - pairBestProb) > OUT_OF_PAIR_PROB_GAP) {
                     return new Decision(null, globalLabel, margin, pairBestProb, globalProb, true,
-                            "out_of_pair", preprocessMs, inferMs, pairLogps);
+                            "out_of_pair", preprocessMs, inferMs, pairLogps, false, inputRms);
                 }
                 if (margin < PAIR_MARGIN_LOGP) {
                     return new Decision(null, globalLabel, margin, pairBestProb, globalProb, true,
-                            "pair_margin", preprocessMs, inferMs, pairLogps);
+                            "pair_margin", preprocessMs, inferMs, pairLogps, false, inputRms);
                 }
                 return new Decision(pairBest, globalLabel, margin, pairBestProb, globalProb, false,
-                        null, preprocessMs, inferMs, pairLogps);
+                        null, preprocessMs, inferMs, pairLogps, false, inputRms);
             } finally {
                 if (result != null) try { result.close(); } catch (Exception ignored) { }
                 try { input.close(); } catch (Exception ignored) { }
@@ -218,6 +264,13 @@ public final class ExperimentalEcapaSpokenLid implements AutoCloseable {
         float[] padded = new float[MIN_SAMPLES];
         System.arraycopy(pcm, 0, padded, 0, n);
         return padded;
+    }
+
+    static double rms(float[] pcm) {
+        if (pcm == null || pcm.length == 0) return 0.0;
+        double sum = 0.0;
+        for (float v : pcm) sum += (double) v * (double) v;
+        return Math.sqrt(sum / pcm.length);
     }
 
     private float[] readLogp(OnnxTensor tensor) throws Exception {

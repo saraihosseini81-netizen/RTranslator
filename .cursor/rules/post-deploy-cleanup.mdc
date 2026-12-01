@@ -1,0 +1,37 @@
+---
+description: After successful RTranslator build, signed deploy, and device validation — retain latest + one rollback APK and safely remove obsolete artifacts
+alwaysApply: true
+---
+
+# RTranslator post-deploy maintenance
+
+After every **successful** cloud/local verification cycle that includes signed APK deployment **and** device validation:
+
+## Retain
+
+- Latest verified signed APK (e.g. `RTranslator-personal-signed-<commit>.apk` + `.idsig`)
+- One previous known-good signed APK for rollback
+- All AI models (Whisper Small/Medium, Omnilingual, ECAPA, Mozilla, translation)
+- Benchmark audio, transcripts, structured JSON results, decision reports, docs
+- Reusable test/sign scripts, signing key dir (`C:\Users\artin\RTranslator-Signing`), backups (`C:\Users\artin\RTranslator-Backups`)
+- Source code, Git history/config, GitHub Actions workflows
+- App settings, conversation history, Tiny-Ava (do not uninstall or clear app data)
+
+## Remove (only when verified obsolete)
+
+- Older signed/unsigned/aligned APKs beyond latest + one rollback
+- Redundant Actions zip archives and extracted `extract-*` / old build dirs
+- Temporary screenshots, UI XML dumps, unnecessary temp logs
+- Verified obsolete RTranslator staging under device `/data/local/tmp` (e.g. `ecapa_extra`, `speech-bench` push copies) — never delete models from app private storage
+
+## Safety
+
+- Inspect before delete; no blanket `git clean` or wildcard wipes of uncertain paths
+- Never delete tracked source or files of uncertain purpose
+- Cleanup **only after** install + testing succeeded
+- Do not modify app functionality solely for this maintenance step
+- Do not build/commit/push unless the user asked
+
+## Report
+
+Briefly report recovered disk space in Persian after cleanup.

@@ -21,15 +21,22 @@ Weights outside git: `files/experimental-asr/ecapa-voxlingua107-int8/`.
 ## Diagnostics backends
 
 - `experimental_ecapa_lid` — LID only (no ASR).
-- `experimental_hybrid_auto_ecapa` — ECAPA pair LID → FA Omnilingual / else Small; abstain → Small.
+- `experimental_hybrid_auto_ecapa` — ECAPA pair LID → FA Omnilingual / else Small; abstain → Whisper dual LID then route (Phase 8C.5).
 
-## Untuned thresholds (a priori)
+## Thresholds
+
+### Full utterances (a priori, untuned)
 
 - Pair log-prob margin: `0.5`
 - Out-of-pair linear probability gap: `0.15`
 - Window: min 1 s (pad), max 10 s
 
-Not fit on the evaluation set.
+### Short adaptive (&lt; 3 s PCM; Phase 8C.5, frozen on calibration only)
+
+- Silence RMS: `0.003`
+- Pair log-prob margin: `0.5`
+- Out-of-pair pair-margin gate: `1.0` (open-set top outside pair + margin below gate → abstain)
+- Not refit on the held-out evaluation split (idx 5–19)
 
 ## Device results (Phase 8C.4)
 

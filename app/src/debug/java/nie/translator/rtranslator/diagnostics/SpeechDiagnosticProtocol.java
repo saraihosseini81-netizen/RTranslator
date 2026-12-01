@@ -284,15 +284,18 @@ final class SpeechDiagnosticProtocol {
                             + "whisper_tiny_lid_not_downloaded; threshold_untuned_margin0");
         } else if (BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(backend)) {
             root.addProperty("methodology",
-                    "hybrid_auto_ecapa_lid_then_fa_omnilingual_else_small_abstain_to_small");
+                    "hybrid_auto_ecapa_adaptive_short_lid_then_fa_omnilingual_else_small_abstain_whisper_dual");
             root.addProperty("experimental_notes",
-                    "audio_lid=ecapa_voxlingua107_int8; pair_margin_logp=0.5_untuned;"
-                            + "out_of_pair_prob_gap=0.15_untuned; no_reference_routing");
+                    "audio_lid=ecapa_voxlingua107_int8; full_pair_margin_logp=0.5_untuned;"
+                            + "full_out_of_pair_prob_gap=0.15_untuned;"
+                            + "short_adaptive_lt_3s_silence_rms=0.003_margin=0.5_oop_margin=1.0_cal_frozen;"
+                            + "abstain->whisper_dual_then_route; no_reference_routing");
         } else if (BACKEND_EXPERIMENTAL_ECAPA_LID.equals(backend)) {
             root.addProperty("methodology",
                     "ecapa_voxlingua107_spoken_lid_only_no_asr");
             root.addProperty("experimental_notes",
-                    "krut42_onnx_from_speechbrain_0253049; apache-2.0; thresholds_untuned");
+                    "krut42_onnx_from_speechbrain_0253049; apache-2.0;"
+                            + "short_adaptive_lt_3s_cal_frozen; full_thresholds_untuned");
         } else {
             root.addProperty("methodology",
                     "auto_mode_uses_whisper_dual_language_confidence_only_not_full_walkietalkie_detectLanguage");

@@ -363,6 +363,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
         Double lidConfidence = null;
         String lidGlobalTop = null;
         Boolean lidAbstained = null;
+        String lidRoutingFallback = null;
         RecognitionSample dualSample = null;
         TimingSample dualTiming = null;
 
@@ -391,18 +392,52 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
             lidGlobalTop = lid.globalTopLanguage;
             lidAbstained = lid.abstained;
             if (lid.abstained || lid.predictedLanguage == null) {
-                // Safe coverage tradeoff: abstain → Small (do not force Omni / no Whisper dual LID)
-                String safeLang = HybridRoutingPolicy.prefersOmnilingual(c.language1) ? c.language2 : c.language1;
-                HybridCaseOutcome fb = runSmallEngine(safeLang, lidMethod, lidMs, margin,
-                        HybridRoutingPolicy.FALLBACK_LID_ABSTAIN_SMALL, null,
-                        smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
-                fb.lidConfidence = lidConfidence;
-                fb.lidGlobalTop = lidGlobalTop;
-                fb.lidAbstained = true;
-                fb.detectedLanguage = null;
-                return fb;
+                // Phase 8C.5: ECAPA abstain → Whisper dual LID for coverage (still experimental).
+                long dualStart = SystemClock.elapsedRealtime();
+                dualSample = runSmall(smallRecognizer, audio.samples, true, null, c.language1, c.language2,
+                        timingRef, recognitionRef, doneHolder);
+                long dualMs = SystemClock.elapsedRealtime() - dualStart;
+                lidMs = lidMs + dualMs;
+                dualTiming = timingRef.get();
+                if (dualSample == null || dualSample.failed) {
+                    String safeLang = HybridRoutingPolicy.prefersOmnilingual(c.language1) ? c.language2 : c.language1;
+                    HybridCaseOutcome fb = runSmallEngine(safeLang, HybridRoutingPolicy.LID_ECAPA_WHISPER_FALLBACK,
+                            lidMs, margin, HybridRoutingPolicy.FALLBACK_LID_ABSTAIN_SMALL, null,
+                            smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+                    fb.lidConfidence = lidConfidence;
+                    fb.lidGlobalTop = lidGlobalTop;
+                    fb.lidAbstained = true;
+                    fb.detectedLanguage = null;
+                    return fb;
+                }
+                detected = HybridRoutingPolicy.pickDualLanguage(
+                        dualSample.language1, dualSample.confidence1, dualSample.language2, dualSample.confidence2);
+                margin = Math.abs(dualSample.confidence1 - dualSample.confidence2);
+                lidMethod = HybridRoutingPolicy.LID_ECAPA_WHISPER_FALLBACK;
+                lidRoutingFallback = HybridRoutingPolicy.FALLBACK_LID_ABSTAIN_WHISPER_DUAL;
+                // Continue into FA→Omni / else Small routing below; reuse dual text for non-FA.
+                if (!HybridRoutingPolicy.prefersOmnilingual(detected)) {
+                    HybridCaseOutcome out = new HybridCaseOutcome();
+                    out.detectedLanguage = detected;
+                    out.lidMethod = lidMethod;
+                    out.lidMs = lidMs;
+                    out.routedEngine = HybridRoutingPolicy.ENGINE_SMALL;
+                    out.confidenceMargin = margin;
+                    out.routingFallback = lidRoutingFallback;
+                    out.text = dualSample.text;
+                    out.utteranceId = dualTiming == null ? null : dualTiming.utteranceId;
+                    out.preprocessMs = dualTiming == null ? null : dualTiming.preprocessMs;
+                    out.encoderMs = dualTiming == null ? null : dualTiming.encoderMs;
+                    out.decoderMs = dualTiming == null ? null : dualTiming.decoderMs;
+                    out.lidConfidence = lidConfidence;
+                    out.lidGlobalTop = lidGlobalTop;
+                    out.lidAbstained = true;
+                    return out;
+                }
+                // Persian via Whisper dual: still route to Omnilingual below.
+            } else {
+                detected = lid.predictedLanguage;
             }
-            detected = lid.predictedLanguage;
         } else {
             long lidStart = SystemClock.elapsedRealtime();
             dualSample = runSmall(smallRecognizer, audio.samples, true, null, c.language1, c.language2,
@@ -486,6 +521,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
             out.routedEngine = HybridRoutingPolicy.ENGINE_OMNI;
             out.engineSwitchMs = switchMs;
             out.confidenceMargin = margin;
+            out.routingFallback = lidRoutingFallback;
             out.lidConfidence = lidConfidence;
             out.lidGlobalTop = lidGlobalTop;
             out.lidAbstained = lidAbstained;
