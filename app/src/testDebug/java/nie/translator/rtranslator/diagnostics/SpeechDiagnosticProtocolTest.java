@@ -66,7 +66,8 @@ public class SpeechDiagnosticProtocolTest {
         JsonObject omniRoot = JsonParser.parseString(encodedOmni).getAsJsonObject();
         assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_OMNILINGUAL,
                 omniRoot.get("asr_backend").getAsString());
-        assertTrue(omniRoot.get("methodology").getAsString().contains("lid_unavailable"));
+        assertTrue(omniRoot.get("methodology").getAsString().contains("detected_language_unavailable"));
+        assertTrue(omniRoot.get("experimental_notes").getAsString().contains("lid_unavailable"));
         assertTrue(omniRoot.getAsJsonArray("results").get(0).getAsJsonObject().get("detected_language").isJsonNull());
         String def = "{\"non_private\":true,\"cases\":[{\"id\":\"a\",\"mode\":\"single\",\"language\":\"en\","
                 + "\"reference_language\":\"en\",\"reference_text\":\"hi\",\"wav\":\"a.wav\"}]}";
