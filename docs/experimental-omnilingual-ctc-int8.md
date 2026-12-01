@@ -51,3 +51,21 @@ Omnilingual CTC has **no** Whisper-style language conditioning. A genuine speech
 | Auto mode | Dual-language decode | Same single CTC pass (languages ignored) |
 
 No benchmark-specific decoding hacks or hardcoded sentence fixes.
+
+## Device benchmark (Phase 8C.2 — offline FLEURS paired)
+
+Device: Galaxy S21 Ultra, airplane mode. APK `82d5fa4`. Summary: `C:\RTranslatorTests\speech-benchmark\results\omni_vs_small_medium_summary.json`. Persian decision: `phase8c2_omnilingual_decision_fa.md`.
+
+Early 9-clip screen: median total **2.54 s** (gate ≤10 s passed).
+
+| Lang | Small WER | Medium WER | Omni WER | Small med | Medium med | Omni med / P95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fa | 58.2% | 37.5% | **30.0%** | 5.5 s | 75.6 s | **2.8 s / 3.4 s** |
+| fi | 29.7% | 14.6% | 32.1% | 5.3 s | 57.1 s | **3.0 s / 3.6 s** |
+| en | 11.4% | 5.0% | 19.4% | 4.5 s | 42.0 s | **2.8 s / 3.5 s** |
+
+Diagnostic PSS: Omni ~560–763 MB vs Small ~1036 MB vs Medium ~1725 MB. LID: unavailable (`detected_language` null). Offline verified.
+
+### Decision
+
+**Do not replace production Small yet.** Omnilingual wins on Persian WER+latency+RAM but lacks speech LID and is weaker than Small on fi/en. Keep debug-only pending a real offline LID/hybrid plan.
