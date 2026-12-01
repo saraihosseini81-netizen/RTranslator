@@ -35,3 +35,16 @@ Weights outside git: `files/experimental-asr/whisper-tiny-lid-int8/`.
 
 - `experimental_whisper_tiny_lid` — LID only.
 - `experimental_hybrid_auto_ecapa_tiny` — ECAPA confident → route; else Tiny LID; both uncertain → Small abstain fallback.
+
+## Device results (Phase 8C.6)
+
+APK `4e6921a`, Galaxy S21 Ultra offline. Metrics: `C:\RTranslatorTests\speech-benchmark\results\phase8c6_final_metrics.json`. Persian decision: `phase8c6_whisper_tiny_lid_decision_fa.md`.
+
+| Suite | Result |
+| --- | --- |
+| Early 27 ECAPA abstains | Tiny **74.1%** / med **829 ms** vs dual **63.0%** / **3865 ms** |
+| Short pair all 60 | Tiny **75%** (fa 30% / fi 95% / en 100%); med **904 ms** |
+| Cascade short 30 | Combined LID **86.7%**; total med ≈3.8 s |
+| Cascade switch full 24 | LID **100%** |
+
+**Production hybrid remains disabled.**
