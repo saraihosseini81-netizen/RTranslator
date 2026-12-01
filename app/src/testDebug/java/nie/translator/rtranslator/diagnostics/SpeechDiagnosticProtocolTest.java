@@ -116,6 +116,19 @@ public class SpeechDiagnosticProtocolTest {
         assertTrue(hybridRoot.get("methodology").getAsString().contains("hybrid_manual"));
         assertEquals("experimental_omnilingual_ctc_int8",
                 hybridRoot.getAsJsonArray("results").get(0).getAsJsonObject().get("routed_engine").getAsString());
+
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_ECAPA_LID,
+                SpeechDiagnosticProtocol.parseRequest(
+                        "{\"non_private\":true,\"asr_backend\":\"experimental_ecapa_lid\",\"cases\":[{"
+                                + "\"id\":\"a\",\"mode\":\"single\",\"language\":\"fa\","
+                                + "\"reference_language\":\"fa\",\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}")
+                        .asrBackend);
+        assertEquals(SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA,
+                SpeechDiagnosticProtocol.parseRequest(
+                        "{\"non_private\":true,\"asr_backend\":\"experimental_hybrid_auto_ecapa\",\"cases\":[{"
+                                + "\"id\":\"a\",\"mode\":\"auto\",\"languages\":[\"fa\",\"fi\"],"
+                                + "\"reference_language\":\"fa\",\"reference_text\":\"سلام\",\"wav\":\"a.wav\"}]}")
+                        .asrBackend);
     }
 
     @Test public void acceptsAutoLanguagePairsAndRejectsUnsafeRequests() {

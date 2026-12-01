@@ -56,6 +56,8 @@ Optional root field `asr_backend`:
 | `experimental_omnilingual_ctc_int8` | Debug Omnilingual CTC 300M v2 INT8 (private model dir); see `docs/experimental-omnilingual-ctc-int8.md` |
 | `experimental_hybrid_manual` | FA→Omni, else Small; `mode=single` only; see `docs/experimental-hybrid-asr-routing.md` |
 | `experimental_hybrid_auto` | Whisper dual LID then FA→Omni else Small; `mode=auto` only |
+| `experimental_ecapa_lid` | Spoken LID only (ECAPA VoxLingua107 INT8); see `docs/experimental-ecapa-spoken-lid.md` |
+| `experimental_hybrid_auto_ecapa` | ECAPA LID then FA→Omni else Small; abstain→Small |
 
 Hybrid keeps Small loaded and lazy-caches Omnilingual. Omnilingual-only ignores language codes and reports `detected_language` as null.
 
