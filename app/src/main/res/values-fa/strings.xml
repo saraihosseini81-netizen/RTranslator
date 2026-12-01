@@ -2,4 +2,6 @@
 <resources>
     <string name="tiny_ava_unavailable">پخش گفتار فارسی در دسترس نیست. Tiny-Ava را نصب یا فعال کنید و دوباره تلاش کنید.</string>
     <string name="tts_playback_error">پخش گفتار برای این زبان در دسترس نیست.</string>
+    <string name="preference_title_enhanced_persian_speech">تشخیص پیشرفته گفتار فارسی</string>
+    <string name="preference_description_enhanced_persian_speech">در صورت فعال‌سازی، میکروفون دستی فارسی در واکی‌تاکی از Omnilingual CTC استفاده می‌کند. فنلاندی، انگلیسی و تشخیص خودکار همچنان Whisper Small می‌مانند. پیش‌فرض خاموش است.</string>
 </resources>

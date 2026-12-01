@@ -39,6 +39,8 @@ import nie.translator.rtranslator.tools.gui.messages.GuiMessage;
 import nie.translator.rtranslator.voice_translation.VoiceTranslationService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApiResult;
 import nie.translator.rtranslator.voice_translation.neural_networks.translation.Translator;
+import nie.translator.rtranslator.voice_translation.neural_networks.voice.EnhancedPersianAsrPolicy;
+import nie.translator.rtranslator.voice_translation.neural_networks.voice.OptionalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recognizer;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.RecognizerListener;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.RecognizerMultiListener;
@@ -79,6 +81,9 @@ public class WalkieTalkieService extends VoiceTranslationService {
     private final WalkieTalkieLanguageSession languageSession = new WalkieTalkieLanguageSession();
     private Translator.TranslateListener firstResultTranslateListener;
     private Translator.TranslateListener secondResultTranslateListener;
+    private final Object optionalOmniLock = new Object();
+    private OptionalOmnilingualCtcRecognizer optionalOmnilingualRecognizer;
+    private boolean optionalOmniInitFailed;
 
 
     @Override
@@ -277,14 +282,22 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 String utteranceFirst = languageSession.getUtteranceFirstCode();
                 String utteranceSecond = languageSession.getUtteranceSecondCode();
                 Log.i("RTranslatorTiming", "recognition_mode=" + (isMicAutomatic ? "automatic" : (manualRecognizingAutoLanguage ? "manual_dual" : "manual_single")));
+                Global app = (Global) getApplication();
+                boolean enhanced = app.isEnhancedPersianSpeechRecognition();
                 if (languageSession.isUtteranceManualFirst()) {
-                    // we start the speech recognition in only the first language
-                    speechRecognizer.recognize(data, SPEECH_BEAM_SIZE, utteranceFirst);
+                    if (EnhancedPersianAsrPolicy.useOmnilingual(enhanced, true, utteranceFirst)) {
+                        recognizeWithOptionalOmnilingual(data, utteranceFirst, utteranceSecond, true);
+                    } else {
+                        speechRecognizer.recognize(data, SPEECH_BEAM_SIZE, utteranceFirst);
+                    }
                 } else if (languageSession.isUtteranceManualSecond()) {
-                    // we start the speech recognition in only the second language
-                    speechRecognizer.recognize(data, SPEECH_BEAM_SIZE, utteranceSecond);
+                    if (EnhancedPersianAsrPolicy.useOmnilingual(enhanced, true, utteranceSecond)) {
+                        recognizeWithOptionalOmnilingual(data, utteranceSecond, utteranceFirst, false);
+                    } else {
+                        speechRecognizer.recognize(data, SPEECH_BEAM_SIZE, utteranceSecond);
+                    }
                 } else {
-                    // automatic or manual dual: recognize with the utterance language pair
+                    // automatic or manual dual: production Whisper Small only (never auto-hybrid)
                     speechRecognizer.recognize(data, SPEECH_BEAM_SIZE, utteranceFirst, utteranceSecond);
                 }
             }
@@ -469,7 +482,88 @@ public class WalkieTalkieService extends VoiceTranslationService {
         speechRecognizer.removeCallback(speechRecognizerSingleCallback);
         // Stop recognizer
         speechRecognizer.stop();
+        closeOptionalOmnilingual();
         super.onDestroy();
+    }
+
+    /**
+     * Manual Persian only when the optional setting is enabled. Falls back to Whisper Small on
+     * missing model, init failure, empty transcript, or unexpected Latin-only dump.
+     */
+    private void recognizeWithOptionalOmnilingual(float[] data, String sourceCode, String targetCode,
+                                                  boolean firstSide) {
+        final float[] audio = data;
+        final CustomLocale source = resolveUtteranceLocale(sourceCode, firstSide ? firstLanguage : secondLanguage);
+        final CustomLocale target = resolveUtteranceLocale(targetCode, firstSide ? secondLanguage : firstLanguage);
+        new Thread(() -> {
+            try {
+                OptionalOmnilingualCtcRecognizer omni = ensureOptionalOmnilingual();
+                if (omni == null) {
+                    speechRecognizer.recognize(audio, SPEECH_BEAM_SIZE, sourceCode);
+                    return;
+                }
+                OptionalOmnilingualCtcRecognizer.Hypothesis hyp = omni.recognize(audio, sourceCode);
+                String text = hyp != null ? hyp.text : null;
+                if (text == null || text.trim().isEmpty() || unexpectedPersianOmniTranscript(text)) {
+                    Log.i("walkieTalkie", "optional_omni_fallback_small");
+                    speechRecognizer.recognize(audio, SPEECH_BEAM_SIZE, sourceCode);
+                    return;
+                }
+                Translator.TranslateListener listener = firstSide
+                        ? firstResultTranslateListener : secondResultTranslateListener;
+                translate(text, source, target, TRANSLATOR_BEAM_SIZE, false, listener);
+            } catch (Exception e) {
+                Log.w("walkieTalkie", "optional_omni_error_fallback_small", e);
+                optionalOmniInitFailed = true;
+                closeOptionalOmnilingual();
+                speechRecognizer.recognize(audio, SPEECH_BEAM_SIZE, sourceCode);
+            }
+        }, "optional-omni-asr").start();
+    }
+
+    private OptionalOmnilingualCtcRecognizer ensureOptionalOmnilingual() {
+        synchronized (optionalOmniLock) {
+            if (optionalOmniInitFailed) return null;
+            if (optionalOmnilingualRecognizer != null) return optionalOmnilingualRecognizer;
+            try {
+                if (!OptionalOmnilingualCtcRecognizer.isModelPresent(this)) {
+                    optionalOmniInitFailed = true;
+                    return null;
+                }
+                optionalOmnilingualRecognizer = new OptionalOmnilingualCtcRecognizer(this);
+                return optionalOmnilingualRecognizer;
+            } catch (Exception e) {
+                optionalOmniInitFailed = true;
+                optionalOmnilingualRecognizer = null;
+                return null;
+            }
+        }
+    }
+
+    private void closeOptionalOmnilingual() {
+        synchronized (optionalOmniLock) {
+            if (optionalOmnilingualRecognizer != null) {
+                try { optionalOmnilingualRecognizer.close(); } catch (Exception ignored) { }
+                optionalOmnilingualRecognizer = null;
+            }
+        }
+    }
+
+    /** Safety fallback after Omnilingual for Persian: Latin-dominant dump without Arabic letters. */
+    private static boolean unexpectedPersianOmniTranscript(String text) {
+        int arabic = 0;
+        int latin = 0;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isLetter(cp)) {
+                Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+                if (script == Character.UnicodeScript.ARABIC) arabic++;
+                else if (script == Character.UnicodeScript.LATIN) latin++;
+            }
+        }
+        if (arabic == 0 && latin >= 8) return true;
+        return arabic == 0 && latin > 0 && latin >= arabic + 3;
     }
 
     private void compareResults(NeuralNetworkApiResult firstResult, NeuralNetworkApiResult secondResult) {

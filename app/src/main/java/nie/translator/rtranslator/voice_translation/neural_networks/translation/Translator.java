@@ -1490,7 +1490,7 @@ public class Translator extends NeuralNetworkApi {
         }
         //for Madlad only, we remove all the control characters (like \n), because those will make the model hallucinate
         if(mode == MADLAD || mode == MADLAD_CACHE){
-            correctedText = text.replaceAll("\\R", " ")      // remove all newlines
+            correctedText = correctedText.replaceAll("\\R", " ")      // remove all newlines
                     .replaceAll("\\p{Cntrl}", "") // remove other control chars
                     .trim();
         }

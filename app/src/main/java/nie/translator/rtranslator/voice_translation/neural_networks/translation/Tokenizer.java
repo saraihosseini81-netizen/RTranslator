@@ -56,12 +56,25 @@ public class Tokenizer {
 
     public TokenizerResult tokenize(String text, String srcLanguage, String tgtLanguage, @Nullable Translator.HyLanguageInfo srcLangInfo, @Nullable Translator.HyLanguageInfo tgtLangInfo, boolean excludePrompt) {
         if(mode != HY_MT) {
-            //for madlad we add <2tgtLanguage> at the beginning of the text (srcLanguage is not specified)
+            int[] ids;
+            // MADLAD: target language must be the first encoder token (<2xx>).
+            // String-prefix + SentencePiece Encode prepends a leading ▁ before <2xx>, which
+            // shifts the language tag off position 0 and can cause severe target-language drift.
             if (mode == MADLAD || mode == MADLAD_FIXED) {
-                text = "<2" + tgtLanguage + "> " + text;
+                String langToken = "<2" + tgtLanguage + ">";
+                int langId = PieceToID(langToken);
+                int[] bodyIds = spProcessor.encode(text);
+                if (langId >= 0) {
+                    ids = new int[bodyIds.length + 1];
+                    ids[0] = langId;
+                    System.arraycopy(bodyIds, 0, ids, 1, bodyIds.length);
+                } else {
+                    // Fallback only if the vocab lacks the language piece.
+                    ids = spProcessor.encode(langToken + " " + text);
+                }
+            } else {
+                ids = spProcessor.encode(text);
             }
-            //we translate text into ids via sentencepiece
-            int[] ids = spProcessor.encode(text);
 
         /* The NLLBTokenizer's dictionary has a different mapping for tokens identified by the first 4 IDs values (from 0 to 3),
            also for the other IDs it has a value equal to those of the dictionary we passed to sentencepiece but with an addition of 1

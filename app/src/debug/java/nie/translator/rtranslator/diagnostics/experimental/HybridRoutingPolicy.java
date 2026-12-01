@@ -7,7 +7,7 @@ package nie.translator.rtranslator.diagnostics.experimental;
  */
 public final class HybridRoutingPolicy {
     public static final String ENGINE_SMALL = "production_small";
-    public static final String ENGINE_OMNI = ExperimentalOmnilingualCtcRecognizer.BACKEND_ID;
+    public static final String ENGINE_OMNI = nie.translator.rtranslator.voice_translation.neural_networks.voice.OptionalOmnilingualCtcRecognizer.BACKEND_ID;
     public static final String LID_MANUAL = "manual_language";
     public static final String LID_WHISPER_DUAL = "whisper_dual_confidence";
     public static final String LID_ECAPA = "ecapa_voxlingua107";

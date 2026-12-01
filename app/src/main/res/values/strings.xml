@@ -226,6 +226,8 @@
     <string name="preference_title_mic_sensitivity">Microphone sensitivity</string>
     <string name="preference_title_languages_quality">Support low quality languages</string>
     <string name="preference_title_show_original_transcription">Show original transcriptions beyond the translation</string>
+    <string name="preference_title_enhanced_persian_speech">Enhanced Persian speech recognition</string>
+    <string name="preference_description_enhanced_persian_speech">When enabled, the WalkieTalkie manual Persian microphone uses Omnilingual CTC. Finnish, English, and automatic recognition keep Whisper Small. Disabled by default.</string>
     <string name="preference_title_support_tts_quality">Support languages with low quality tts</string>
     <string name="preference_title_language">Personal language</string>
     <string name="preference_title_tts">Text to speech</string>

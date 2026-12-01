@@ -165,6 +165,12 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         showOriginalTranscriptionMsgPreference = (ShowOriginalTranscriptionMsgPreference) findPreference("ShowOriginalTranscriptionMsgPreference");
         showOriginalTranscriptionMsgPreference.setFragment(this);
 
+        EnhancedPersianSpeechPreference enhancedPersianSpeechPreference =
+                (EnhancedPersianSpeechPreference) findPreference("enhancedPersianSpeechRecognition");
+        if (enhancedPersianSpeechPreference != null) {
+            enhancedPersianSpeechPreference.setFragment(this);
+        }
+
         // language support option with low quality tts initialization
         supportTtsQualityPreference = (SupportTtsQualityPreference) findPreference("languagesQualityLow");
         supportTtsQualityPreference.setFragment(this);

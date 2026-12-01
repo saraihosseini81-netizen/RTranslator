@@ -119,6 +119,8 @@ public class Global extends Application implements DefaultLifecycleObserver {
     private boolean useTranslationDictionaries;
     private boolean useMozillaForVoiceTranslation;
     private boolean whisperReducedRam;
+    /** Optional WalkieTalkie manual-Persian Omnilingual path; default false. */
+    private boolean enhancedPersianSpeechRecognition;
     private int translationMode;
     private VadSilero vad;
     private boolean modelsLoaded = false;
@@ -137,6 +139,8 @@ public class Global extends Application implements DefaultLifecycleObserver {
         useTranslationDictionaries = sharedPreferences.getBoolean("useTranslationDictionaries", false);
         useMozillaForVoiceTranslation = sharedPreferences.getBoolean("useMozillaForVoiceTranslation", false);
         whisperReducedRam = sharedPreferences.getBoolean("whisperReducedRam", getTotalRamSize() <= 7000);
+        enhancedPersianSpeechRecognition = sharedPreferences.getBoolean(
+                nie.translator.rtranslator.voice_translation.neural_networks.voice.EnhancedPersianAsrPolicy.PREF_KEY, false);
         translationMode = sharedPreferences.getInt("selectedTranslationModel", Translator.MOZILLA);
 
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
@@ -955,6 +959,18 @@ public class Global extends Application implements DefaultLifecycleObserver {
 
     public boolean isWhisperReducedRam() {
         return whisperReducedRam;
+    }
+
+    public boolean isEnhancedPersianSpeechRecognition() {
+        return enhancedPersianSpeechRecognition;
+    }
+
+    public void setEnhancedPersianSpeechRecognition(boolean enabled) {
+        this.enhancedPersianSpeechRecognition = enabled;
+        SharedPreferences sharedPreferences = getSharedPreferences("default", Context.MODE_PRIVATE);
+        sharedPreferences.edit()
+                .putBoolean(nie.translator.rtranslator.voice_translation.neural_networks.voice.EnhancedPersianAsrPolicy.PREF_KEY, enabled)
+                .apply();
     }
 
     public void setWhisperReducedRam(boolean whisperReducedRam, @Nullable Translator.GeneralListener listener) {
