@@ -1,10 +1,13 @@
 package nie.translator.rtranslator.diagnostics;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
+import android.os.Debug;
 import android.os.Process;
 import android.os.SystemClock;
 import java.io.File;
@@ -26,7 +29,7 @@ import nie.translator.rtranslator.voice_translation.neural_networks.translation.
 
 /** Runs only user-supplied, non-private text in a separate debug process. */
 public final class TextDiagnosticInstrumentation extends Instrumentation {
-    private static final long TIMEOUT_SECONDS = 120;
+    private static final long TIMEOUT_SECONDS = 180;
     private static final Global.RTranslatorMode MODE = Global.RTranslatorMode.TEXT_TRANSLATION_MODE;
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
@@ -50,27 +53,34 @@ public final class TextDiagnosticInstrumentation extends Instrumentation {
                 if (!request.isFile() || request.length() > TextDiagnosticProtocol.MAX_BYTES) throw new IllegalArgumentException("invalid_request_file");
                 byte[] bytes = Files.readAllBytes(request.toPath());
                 String json = TextDiagnosticProtocol.decode(bytes);
-                List<TextDiagnosticProtocol.TestCase> cases = TextDiagnosticProtocol.parse(json);
+                TextDiagnosticProtocol.Request parsed = TextDiagnosticProtocol.parse(json);
+                List<TextDiagnosticProtocol.TestCase> cases = parsed.cases;
+                String engineWire = parsed.engine.wire;
+                int translatorMode = parsed.engine == TextDiagnosticProtocol.Engine.MADLAD
+                        ? Translator.MADLAD_CACHE : Translator.MOZILLA;
                 waitForIdleSync(); // Application.onCreate must finish before reading Global state.
                 Global global = (Global) getTargetContext().getApplicationContext();
                 long initStart = SystemClock.elapsedRealtime();
                 WaitResult init = new WaitResult();
-                global.initializeTranslator(init.listener());
+                // Disable Tatoeba/dictionaries so measured output is pure neural MT.
+                // Do not persist preferences; diagnostics-only initializer.
+                global.initializeTranslatorForDiagnostics(translatorMode, false, false, false, init.listener());
                 String initialError = null;
                 try { init.await(); }
                 catch (DiagnosticTimeout e) { initialError = "initialization_timeout"; }
                 catch (Exception e) { initialError = "initialization_failed"; }
                 long initialMs = SystemClock.elapsedRealtime() - initStart;
+                long peakPssKb = samplePssKb();
                 Translator translator = global.getTranslator();
                 List<TextDiagnosticProtocol.Result> results = new ArrayList<>();
                 boolean abort = false;
                 for (TextDiagnosticProtocol.TestCase c : cases) {
                     if (initialError != null) {
-                        results.add(new TextDiagnosticProtocol.Result(c, "error", null, initialError, null, initialMs));
+                        results.add(new TextDiagnosticProtocol.Result(c, engineWire, "error", null, initialError, null, initialMs, peakPssKb));
                         continue;
                     }
                     if (abort) {
-                        results.add(new TextDiagnosticProtocol.Result(c, "error", null, "skipped_after_timeout", null, null));
+                        results.add(new TextDiagnosticProtocol.Result(c, engineWire, "error", null, "skipped_after_timeout", null, null, peakPssKb));
                         continue;
                     }
                     try {
@@ -82,6 +92,7 @@ public final class TextDiagnosticInstrumentation extends Instrumentation {
                         loaded.await();
                         long loadingMs = SystemClock.elapsedRealtime() - loadingStart + initialMs;
                         initialMs = 0;
+                        peakPssKb = Math.max(peakPssKb, samplePssKb());
                         CountDownLatch done = new CountDownLatch(1);
                         AtomicReference<String> output = new AtomicReference<>();
                         AtomicReference<String> error = new AtomicReference<>();
@@ -95,17 +106,20 @@ public final class TextDiagnosticInstrumentation extends Instrumentation {
                             @Override public void onFailure(int[] reasons, long value) { error.set("translation_failed"); done.countDown(); }
                         });
                         if (!done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw new DiagnosticTimeout();
+                        peakPssKb = Math.max(peakPssKb, samplePssKb());
                         if (error.get() != null || output.get() == null) {
-                            results.add(new TextDiagnosticProtocol.Result(c, "error", null, "translation_failed", null, loadingMs));
+                            results.add(new TextDiagnosticProtocol.Result(c, engineWire, "error", null, "translation_failed", null, loadingMs, peakPssKb));
                         } else {
-                            results.add(new TextDiagnosticProtocol.Result(c, "success", output.get(), null,
-                                    inference.get() < 0 ? null : inference.get(), loadingMs));
+                            results.add(new TextDiagnosticProtocol.Result(c, engineWire, "success", output.get(), null,
+                                    inference.get() < 0 ? null : inference.get(), loadingMs, peakPssKb));
                         }
                     } catch (DiagnosticTimeout e) {
                         abort = true;
-                        results.add(new TextDiagnosticProtocol.Result(c, "error", null, "timeout", null, null));
+                        peakPssKb = Math.max(peakPssKb, samplePssKb());
+                        results.add(new TextDiagnosticProtocol.Result(c, engineWire, "error", null, "timeout", null, null, peakPssKb));
                     } catch (Exception e) {
-                        results.add(new TextDiagnosticProtocol.Result(c, "error", null, "initialization_failed", null, null));
+                        peakPssKb = Math.max(peakPssKb, samplePssKb());
+                        results.add(new TextDiagnosticProtocol.Result(c, engineWire, "error", null, "initialization_failed", null, null, peakPssKb));
                     }
                 }
                 File temp = new File(directory, "result.tmp");
@@ -115,6 +129,8 @@ public final class TextDiagnosticInstrumentation extends Instrumentation {
                 }
                 if (!temp.renameTo(new File(directory, "result.json"))) throw new IllegalStateException("result_write_failed");
                 summary.putString("status", "completed");
+                summary.putString("engine", engineWire);
+                summary.putLong("peak_pss_kb", peakPssKb);
                 resultCode = Activity.RESULT_OK;
             }
         } catch (Exception e) {
@@ -124,6 +140,24 @@ public final class TextDiagnosticInstrumentation extends Instrumentation {
         } finally {
             finish(resultCode, summary);
             if ("nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) Process.killProcess(Process.myPid());
+        }
+    }
+
+    private long samplePssKb() {
+        try {
+            Debug.MemoryInfo info = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(info);
+            return info.getTotalPss();
+        } catch (Exception e) {
+            try {
+                ActivityManager am = (ActivityManager) getTargetContext().getSystemService(Context.ACTIVITY_SERVICE);
+                if (am == null) return -1;
+                Debug.MemoryInfo[] infos = am.getProcessMemoryInfo(new int[]{Process.myPid()});
+                if (infos == null || infos.length == 0) return -1;
+                return infos[0].getTotalPss();
+            } catch (Exception ignored) {
+                return -1;
+            }
         }
     }
 

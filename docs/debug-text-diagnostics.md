@@ -2,7 +2,7 @@
 
 This interface exists only in the debug APK. Run it only with synthetic, non-private test sentences. Starting Android instrumentation stops the target application and its ongoing translation; finish any conversation first. The runner executes sequentially in a dedicated process, reads only its fixed app-private request, and writes a fixed app-private result. Do not launch multiple runs or use RTranslator simultaneously while testing. No model is downloaded.
 
-These instructions are for a future approved debug build and installation. They have not been device-tested. The selected model and its language resources must already be installed. The test process uses the app's current model and dictionary settings.
+Optional top-level `"engine":"mozilla"` (default) or `"engine":"madlad"` selects the neural translation backend for this debug run only. The diagnostic process initializes that engine without writing the production `selectedTranslationModel` preference, and disables Tatoeba/dictionaries for the run so measured output is pure neural MT. The selected model files must already be installed under app-private storage. Do not load Mozilla and MADLAD in the same diagnostic process.
 
 In Windows PowerShell, create a local UTF-8 file without a BOM:
 

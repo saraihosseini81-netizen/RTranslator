@@ -26,6 +26,27 @@ final class TextDiagnosticProtocol {
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
     }
 
+    enum Engine {
+        MOZILLA("mozilla"),
+        MADLAD("madlad");
+        final String wire;
+        Engine(String wire) { this.wire = wire; }
+        static Engine parse(String value) {
+            if (value == null || value.isEmpty() || value.equals(MOZILLA.wire)) return MOZILLA;
+            if (value.equals(MADLAD.wire)) return MADLAD;
+            throw new IllegalArgumentException("invalid_engine");
+        }
+    }
+
+    static final class Request {
+        final Engine engine;
+        final List<TestCase> cases;
+        Request(Engine engine, List<TestCase> cases) {
+            this.engine = engine;
+            this.cases = cases;
+        }
+    }
+
     static final class TestCase {
         final String id, source, target, text;
         TestCase(String id, String source, String target, String text) {
@@ -34,23 +55,36 @@ final class TextDiagnosticProtocol {
     }
 
     static final class Result {
-        final String id, source, target, status, output, error;
+        final String id, source, target, status, output, error, engine;
         final Long inference_ms, initialization_ms;
-        Result(TestCase c, String status, String output, String error, Long inferenceMs, Long initMs) {
+        final Long peak_pss_kb;
+        Result(TestCase c, String engine, String status, String output, String error,
+               Long inferenceMs, Long initMs, Long peakPssKb) {
             this.id = c.id; this.source = c.source; this.target = c.target;
+            this.engine = engine;
             this.status = status; this.output = output; this.error = error;
             this.inference_ms = inferenceMs; this.initialization_ms = initMs;
+            this.peak_pss_kb = peakPssKb;
         }
     }
 
-    static List<TestCase> parse(String json) {
+    static Request parse(String json) {
         JsonElement root = JsonParser.parseString(json);
         if (!root.isJsonObject() || !root.getAsJsonObject().has("non_private") ||
                 !root.getAsJsonObject().get("non_private").isJsonPrimitive() ||
                 !root.getAsJsonObject().getAsJsonPrimitive("non_private").isBoolean() ||
                 !root.getAsJsonObject().get("non_private").getAsBoolean() || !root.getAsJsonObject().has("cases") ||
                 !root.getAsJsonObject().get("cases").isJsonArray()) throw new IllegalArgumentException("invalid_request");
-        JsonArray cases = root.getAsJsonObject().getAsJsonArray("cases");
+        JsonObject objRoot = root.getAsJsonObject();
+        Engine engine = Engine.MOZILLA;
+        if (objRoot.has("engine")) {
+            JsonElement engineEl = objRoot.get("engine");
+            if (engineEl == null || !engineEl.isJsonPrimitive() || !engineEl.getAsJsonPrimitive().isString()) {
+                throw new IllegalArgumentException("invalid_engine");
+            }
+            engine = Engine.parse(engineEl.getAsString());
+        }
+        JsonArray cases = objRoot.getAsJsonArray("cases");
         if (cases.size() == 0 || cases.size() > 50) throw new IllegalArgumentException("invalid_case_count");
         List<TestCase> parsed = new ArrayList<>();
         Set<String> ids = new HashSet<>();
@@ -63,7 +97,7 @@ final class TextDiagnosticProtocol {
             if (text.trim().isEmpty() || text.length() > 4000) throw new IllegalArgumentException("invalid_text");
             parsed.add(new TestCase(id, source, target, text));
         }
-        return parsed;
+        return new Request(engine, parsed);
     }
 
     private static String string(JsonObject o, String key) {

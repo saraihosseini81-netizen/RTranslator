@@ -169,6 +169,25 @@ public class Global extends Application implements DefaultLifecycleObserver {
         }
     }
 
+    /**
+     * Diagnostics / debug runners only: load an explicit translation mode without writing SharedPreferences.
+     * Does not change the persisted production default ({@code selectedTranslationModel}).
+     */
+    public void initializeTranslatorForDiagnostics(int mode, boolean useMozillaForVoiceTranslation,
+                                                   boolean useTatoeba, boolean useTranslationDicts,
+                                                   Translator.GeneralListener initListener){
+        if(translator == null) {
+            translator = new Translator(this, mode, useMozillaForVoiceTranslation, useTatoeba, useTranslationDicts, initListener);
+        }else if(translator.getMode() != mode
+                || this.useMozillaForVoiceTranslation != useMozillaForVoiceTranslation
+                || this.useTatoeba != useTatoeba
+                || this.useTranslationDictionaries != useTranslationDicts) {
+            translator.setTranslationStatus(mode, useMozillaForVoiceTranslation, useTatoeba, useTranslationDicts, initListener);
+        }else{
+            initListener.onSuccess();
+        }
+    }
+
     public void initializeSpeechRecognizer(NeuralNetworkApi.InitListener initListener){
         if(speechRecognizer == null) {
             vad = Vad.builder()
