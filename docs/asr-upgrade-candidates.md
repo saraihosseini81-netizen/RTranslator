@@ -114,7 +114,7 @@ An **isolated debug-only** sherpa-onnx Whisper Medium multilingual INT8 path is 
 
 1. **Near-term:** Whisper Small + harness baseline + optional decoding policy experiments (no weight change).
 2. **Whisper Medium multilingual INT8 (sherpa experimental):** accuracy win confirmed; **rejected as production default** due to latency/RAM on Exynos CPU (8C.1).
-3. **Omnilingual CTC 300M v2 INT8 + hybrid routing (8C.2/8C.3):** Persian win retained via manual/auto hybrid experiment; production enablement blocked until LID/auto targets verified on device.
+3. **Omnilingual CTC 300M v2 INT8 + hybrid routing (8C.2/8C.3/8C.4):** Persian win retained; ECAPA VoxLingua107 INT8 replaces Whisper-dual for **debug** auto LID (full-utt targets met; short-utt LID weak). Production hybrid still held.
 4. **Accuracy-oriented alternative track:** Qwen3-ASR 0.6B INT8 via sherpa-onnx — large decoder INT8 (~721 MB), high integration cost; verify license. **Not downloaded in 8C.2.**
 5. **Aspirational:** Large-v3-Turbo INT8 on CPU if needed later; avoid Snapdragon-only QNN on Exynos.
 6. **Avoid as sole replacement:** Persian-only fine-tunes without a language router.

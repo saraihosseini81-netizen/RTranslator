@@ -12,7 +12,8 @@ Debug-only. **Production WalkieTalkie ASR remains Whisper Small.**
 Backends:
 
 - `experimental_hybrid_manual` — `mode=single` only; uses request `language` (not reference labels for scoring routing).
-- `experimental_hybrid_auto` — `mode=auto` only; audio LID via **Whisper Small dual-language confidence** on the pair, then routes FA→Omni else Small text.
+- `experimental_hybrid_auto` — `mode=auto` only; audio LID via **Whisper Small dual-language confidence** on the pair, then routes FA→Omni else Small text (8C.3 baseline; superseded for new experiments by ECAPA).
+- `experimental_hybrid_auto_ecapa` — same routing table; spoken LID via **ECAPA VoxLingua107 INT8** (Phase 8C.4; see `docs/experimental-ecapa-spoken-lid.md`).
 
 ## Memory policy
 
@@ -51,6 +52,10 @@ APK `22f2b07`, S21 Ultra offline. Full dump: `C:\RTranslatorTests\speech-benchma
 | Hybrid manual | 30.0% / 2.8 s | matches Small | n/a | Engines 20/20 correct; no Omni fallbacks |
 | Hybrid auto | mixed; med total ~12 s | pair-dependent | **90%** | P95 ~32 s; fa→fi confusions; peak PSS ~1.7 GB |
 
-### Decision
+### Decision (8C.3)
 
 **Do not enable hybrid in production.** Manual hybrid is promising when the UI language is known. Keep production automatic path on Whisper Small until spoken LID ≥~95% without large dual+Omni latency spikes.
+
+## Phase 8C.4 update (ECAPA LID)
+
+Dedicated ECAPA spoken LID meets full-utterance auto LID/latency targets on device (100% / ~0.25–0.33 s LID; hybrid total med ~3.3 s; P95 ~4.6 s) and cuts memory vs Whisper-dual auto. **Short 2 s speech remains ~40% LID** — production hybrid still **held**. Details: `docs/experimental-ecapa-spoken-lid.md`, `phase8c4_ecapa_lid_decision_fa.md`.

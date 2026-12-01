@@ -30,3 +30,21 @@ Weights outside git: `files/experimental-asr/ecapa-voxlingua107-int8/`.
 - Window: min 1 s (pad), max 10 s
 
 Not fit on the evaluation set.
+
+## Device results (Phase 8C.4)
+
+APK `3335d74`, Galaxy S21 Ultra offline. Metrics: `C:\RTranslatorTests\speech-benchmark\results\ecapa_phase8c4_final_metrics.json`. Persian decision: `phase8c4_ecapa_lid_decision_fa.md`.
+
+| Suite | Result |
+| --- | --- |
+| Early screen (15) | LID **100%**; med **251 ms** |
+| Full open FLEURS (60) | LID **100%**; med **250 ms**; PSS ≈350 MB |
+| Short 2 s open (15, device) | LID **40%** (report separately) |
+| Out-of-pair EN on fa–fi + silence/noise | **Abstain** `out_of_pair` (safe) |
+| Hybrid auto ECAPA (32 combined) | LID **100%**; total med **3.3 s**; P95 **≈4.6 s**; FA med **3.3 s**; PSS ≈0.95–1.05 GB |
+
+Vs Whisper-dual auto (8C.3): LID 90%→100% on this full-utt set; total med ≈12 s→≈3.3 s; P95 ≈32 s→≈4.6 s.
+
+### Decision
+
+**Keep production ASR / hybrid disabled.** ECAPA is the preferred **debug** spoken LID for hybrid auto. Do not ship until short-utterance LID is fixed and broader held-out coverage is measured.
