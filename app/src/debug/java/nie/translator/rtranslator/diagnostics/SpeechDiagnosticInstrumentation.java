@@ -24,6 +24,7 @@ import nie.translator.rtranslator.Global;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalEcapaSpokenLid;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
+import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperTinySpokenLid;
 import nie.translator.rtranslator.diagnostics.experimental.HybridRoutingPolicy;
 import nie.translator.rtranslator.voice_translation._walkie_talkie_mode._walkie_talkie.WalkieTalkieService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApi;
@@ -50,6 +51,7 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
         ExperimentalWhisperMediumRecognizer mediumRecognizer = null;
         ExperimentalOmnilingualCtcRecognizer omnilingualRecognizer = null;
         ExperimentalEcapaSpokenLid ecapaLid = null;
+        ExperimentalWhisperTinySpokenLid tinyLid = null;
         boolean closeOmniInFinally = false;
         String asrBackend = SpeechDiagnosticProtocol.BACKEND_PRODUCTION_SMALL;
         try {
@@ -84,7 +86,9 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                 long initializationMs;
                 boolean hybridMode = SpeechDiagnosticProtocol.isHybridBackend(asrBackend);
                 boolean ecapaLidOnly = SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_ECAPA_LID.equals(asrBackend);
+                boolean tinyLidOnly = SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_WHISPER_TINY_LID.equals(asrBackend);
                 boolean hybridEcapa = SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(asrBackend);
+                boolean hybridEcapaTiny = SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA_TINY.equals(asrBackend);
                 ExperimentalOmnilingualCtcRecognizer[] omniSlot = new ExperimentalOmnilingualCtcRecognizer[1];
 
                 if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_MEDIUM.equals(asrBackend)) {
@@ -112,6 +116,14 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                         initialError = "initialization_failed";
                     }
                     initializationMs = SystemClock.elapsedRealtime() - initStart;
+                } else if (tinyLidOnly) {
+                    long initStart = SystemClock.elapsedRealtime();
+                    try {
+                        tinyLid = new ExperimentalWhisperTinySpokenLid(getTargetContext());
+                    } catch (Exception e) {
+                        initialError = "initialization_failed";
+                    }
+                    initializationMs = SystemClock.elapsedRealtime() - initStart;
                 } else {
                     WaitInit init = new WaitInit();
                     long initStart = SystemClock.elapsedRealtime();
@@ -120,9 +132,16 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                     catch (DiagnosticTimeout e) { initialError = "initialization_timeout"; }
                     catch (Exception e) { initialError = "initialization_failed"; }
                     initializationMs = SystemClock.elapsedRealtime() - initStart;
-                    if (hybridEcapa && initialError == null) {
+                    if ((hybridEcapa || hybridEcapaTiny) && initialError == null) {
                         try {
                             ecapaLid = new ExperimentalEcapaSpokenLid(getTargetContext());
+                        } catch (Exception e) {
+                            initialError = "initialization_failed";
+                        }
+                    }
+                    if (hybridEcapaTiny && initialError == null) {
+                        try {
+                            tinyLid = new ExperimentalWhisperTinySpokenLid(getTargetContext());
                         } catch (Exception e) {
                             initialError = "initialization_failed";
                         }
@@ -206,10 +225,27 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
                                     null, HybridRoutingPolicy.LID_ECAPA, totalMs, lid.abstainReason,
                                     null, lid.pairMarginLogp, lid.predictedProbability, lid.globalTopLanguage,
                                     lid.abstained));
+                        } else if (tinyLidOnly) {
+                            ExperimentalWhisperTinySpokenLid.Decision lid =
+                                    "auto".equals(c.mode)
+                                            ? tinyLid.classifyPair(audio.samples, c.language1, c.language2)
+                                            : tinyLid.classifyOpen(audio.samples);
+                            long totalMs = SystemClock.elapsedRealtime() - totalStart;
+                            firstAttemptDone = true;
+                            String successPhase = successPhase(phase, firstSuccessRecorded);
+                            if (!firstSuccessRecorded) firstSuccessRecorded = true;
+                            long decoderMs = lid.decoderMs;
+                            results.add(new SpeechDiagnosticProtocol.Result(c, "success",
+                                    lid.predictedLanguage, null, audio.durationSeconds * 1000.0,
+                                    lid.preprocessMs, lid.encoderMs, decoderMs, totalMs,
+                                    null, null, successPhase, null, null, asrBackend,
+                                    null, HybridRoutingPolicy.LID_WHISPER_TINY, totalMs, lid.abstainReason,
+                                    null, lid.pairMarginLogit, lid.predictedProbability, lid.globalTopLanguage,
+                                    lid.abstained));
                         } else if (hybridMode) {
                             HybridCaseOutcome outcome = runHybrid(c, audio, asrBackend, smallRecognizer,
                                     timingRef, recognitionRef, doneHolder, getTargetContext(), omniSlot,
-                                    ecapaLid);
+                                    ecapaLid, tinyLid);
                             if (omniSlot[0] != null) {
                                 omnilingualRecognizer = omniSlot[0];
                                 closeOmniInFinally = true;
@@ -344,6 +380,9 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
             if (ecapaLid != null) {
                 try { ecapaLid.close(); } catch (Exception ignored) { }
             }
+            if (tinyLid != null) {
+                try { tinyLid.close(); } catch (Exception ignored) { }
+            }
             finish(resultCode, summary);
             if ("nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) Process.killProcess(Process.myPid());
         }
@@ -354,7 +393,8 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
             AtomicReference<TimingSample> timingRef, AtomicReference<RecognitionSample> recognitionRef,
             CountDownLatch[] doneHolder, Context context,
             ExperimentalOmnilingualCtcRecognizer[] omniSlot,
-            ExperimentalEcapaSpokenLid ecapaLid) throws Exception {
+            ExperimentalEcapaSpokenLid ecapaLid,
+            ExperimentalWhisperTinySpokenLid tinyLid) throws Exception {
 
         String detected;
         String lidMethod;
@@ -370,6 +410,64 @@ public final class SpeechDiagnosticInstrumentation extends Instrumentation {
         if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_MANUAL.equals(asrBackend)) {
             detected = c.language;
             lidMethod = HybridRoutingPolicy.LID_MANUAL;
+        } else if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA_TINY.equals(asrBackend)) {
+            lidMethod = HybridRoutingPolicy.LID_ECAPA_TINY_CASCADE;
+            long lidStart = SystemClock.elapsedRealtime();
+            ExperimentalEcapaSpokenLid.Decision ecapa;
+            try {
+                ecapa = ecapaLid.classifyPair(audio.samples, c.language1, c.language2);
+            } catch (Exception e) {
+                HybridCaseOutcome fb = runSmallEngine(c.language1, lidMethod,
+                        SystemClock.elapsedRealtime() - lidStart, null,
+                        HybridRoutingPolicy.FALLBACK_LID_ERROR_SMALL, null,
+                        smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+                fb.lidAbstained = true;
+                return fb;
+            }
+            lidGlobalTop = ecapa.globalTopLanguage;
+            lidConfidence = ecapa.predictedProbability;
+            margin = ecapa.pairMarginLogp;
+            if (!ecapa.abstained && ecapa.predictedLanguage != null) {
+                detected = ecapa.predictedLanguage;
+                lidAbstained = false;
+                lidMethod = HybridRoutingPolicy.LID_ECAPA;
+                lidMs = SystemClock.elapsedRealtime() - lidStart;
+            } else {
+                ExperimentalWhisperTinySpokenLid.Decision tiny;
+                try {
+                    tiny = tinyLid.classifyPair(audio.samples, c.language1, c.language2);
+                } catch (Exception e) {
+                    HybridCaseOutcome fb = runSmallEngine(
+                            HybridRoutingPolicy.prefersOmnilingual(c.language1) ? c.language2 : c.language1,
+                            HybridRoutingPolicy.LID_ECAPA_TINY_CASCADE,
+                            SystemClock.elapsedRealtime() - lidStart, margin,
+                            HybridRoutingPolicy.FALLBACK_LID_ERROR_SMALL, null,
+                            smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+                    fb.lidConfidence = lidConfidence;
+                    fb.lidGlobalTop = lidGlobalTop;
+                    fb.lidAbstained = true;
+                    return fb;
+                }
+                lidMs = SystemClock.elapsedRealtime() - lidStart;
+                lidGlobalTop = tiny.globalTopLanguage != null ? tiny.globalTopLanguage : lidGlobalTop;
+                lidConfidence = tiny.predictedProbability;
+                margin = tiny.pairMarginLogit;
+                if (tiny.abstained || tiny.predictedLanguage == null) {
+                    String safeLang = HybridRoutingPolicy.prefersOmnilingual(c.language1) ? c.language2 : c.language1;
+                    HybridCaseOutcome fb = runSmallEngine(safeLang, HybridRoutingPolicy.LID_ECAPA_TINY_CASCADE,
+                            lidMs, margin, HybridRoutingPolicy.FALLBACK_LID_ABSTAIN_TINY, null,
+                            smallRecognizer, audio, timingRef, recognitionRef, doneHolder);
+                    fb.lidConfidence = lidConfidence;
+                    fb.lidGlobalTop = lidGlobalTop;
+                    fb.lidAbstained = true;
+                    fb.detectedLanguage = null;
+                    return fb;
+                }
+                detected = tiny.predictedLanguage;
+                lidAbstained = true; // ECAPA abstained; Tiny decided
+                lidMethod = HybridRoutingPolicy.LID_ECAPA_TINY_CASCADE;
+                lidRoutingFallback = HybridRoutingPolicy.FALLBACK_ECAPA_ABSTAIN_TINY_DECIDE;
+            }
         } else if (SpeechDiagnosticProtocol.BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(asrBackend)) {
             lidMethod = HybridRoutingPolicy.LID_ECAPA;
             long lidStart = SystemClock.elapsedRealtime();

@@ -18,6 +18,7 @@ import java.util.Set;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalEcapaSpokenLid;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperMediumRecognizer;
+import nie.translator.rtranslator.diagnostics.experimental.ExperimentalWhisperTinySpokenLid;
 import nie.translator.rtranslator.diagnostics.experimental.HybridRoutingPolicy;
 
 /** Input and output contain only explicitly provided non-private speech diagnostic data. */
@@ -33,6 +34,8 @@ final class SpeechDiagnosticProtocol {
     static final String BACKEND_EXPERIMENTAL_HYBRID_AUTO = "experimental_hybrid_auto";
     static final String BACKEND_EXPERIMENTAL_ECAPA_LID = ExperimentalEcapaSpokenLid.BACKEND_ID;
     static final String BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA = "experimental_hybrid_auto_ecapa";
+    static final String BACKEND_EXPERIMENTAL_WHISPER_TINY_LID = ExperimentalWhisperTinySpokenLid.BACKEND_ID;
+    static final String BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA_TINY = "experimental_hybrid_auto_ecapa_tiny";
 
     static String decode(byte[] bytes) throws CharacterCodingException {
         if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("request_too_large");
@@ -157,7 +160,8 @@ final class SpeechDiagnosticProtocol {
     static boolean isHybridBackend(String backend) {
         return BACKEND_EXPERIMENTAL_HYBRID_MANUAL.equals(backend)
                 || BACKEND_EXPERIMENTAL_HYBRID_AUTO.equals(backend)
-                || BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(backend);
+                || BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(backend)
+                || BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA_TINY.equals(backend);
     }
 
     static boolean isKnownBackend(String backend) {
@@ -165,6 +169,7 @@ final class SpeechDiagnosticProtocol {
                 || BACKEND_EXPERIMENTAL_MEDIUM.equals(backend)
                 || BACKEND_EXPERIMENTAL_OMNILINGUAL.equals(backend)
                 || BACKEND_EXPERIMENTAL_ECAPA_LID.equals(backend)
+                || BACKEND_EXPERIMENTAL_WHISPER_TINY_LID.equals(backend)
                 || isHybridBackend(backend);
     }
 
@@ -210,7 +215,8 @@ final class SpeechDiagnosticProtocol {
                 String language = string(obj, "language");
                 if (!language(language)) throw new IllegalArgumentException("invalid_languages");
                 if (BACKEND_EXPERIMENTAL_HYBRID_AUTO.equals(backend)
-                        || BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(backend)) {
+                        || BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA.equals(backend)
+                        || BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA_TINY.equals(backend)) {
                     throw new IllegalArgumentException("invalid_mode");
                 }
                 parsed.add(new TestCase(id, mode, language, null, null, referenceLanguage, referenceText, wav));
@@ -290,12 +296,25 @@ final class SpeechDiagnosticProtocol {
                             + "full_out_of_pair_prob_gap=0.15_untuned;"
                             + "short_adaptive_lt_3s_silence_rms=0.003_margin=0.5_oop_margin=1.0_cal_frozen;"
                             + "abstain->whisper_dual_then_route; no_reference_routing");
+        } else if (BACKEND_EXPERIMENTAL_HYBRID_AUTO_ECAPA_TINY.equals(backend)) {
+            root.addProperty("methodology",
+                    "hybrid_auto_ecapa_then_tiny_lid_cascade_fa_omnilingual_else_small");
+            root.addProperty("experimental_notes",
+                    "cascade=ecapa_confident_else_whisper_tiny_lang_token;"
+                            + "tiny_pair_margin_logit=0.15_untuned; both_uncertain->abstain_small;"
+                            + "no_reference_routing; production_unchanged");
         } else if (BACKEND_EXPERIMENTAL_ECAPA_LID.equals(backend)) {
             root.addProperty("methodology",
                     "ecapa_voxlingua107_spoken_lid_only_no_asr");
             root.addProperty("experimental_notes",
                     "krut42_onnx_from_speechbrain_0253049; apache-2.0;"
                             + "short_adaptive_lt_3s_cal_frozen; full_thresholds_untuned");
+        } else if (BACKEND_EXPERIMENTAL_WHISPER_TINY_LID.equals(backend)) {
+            root.addProperty("methodology",
+                    "whisper_tiny_multilingual_language_token_lid_only_no_asr");
+            root.addProperty("experimental_notes",
+                    "sherpa_onnx_whisper_tiny_int8; language_token_after_sot;"
+                            + "pair_margin_logit=0.15_untuned; ort_only_no_sherpa_jni");
         } else {
             root.addProperty("methodology",
                     "auto_mode_uses_whisper_dual_language_confidence_only_not_full_walkietalkie_detectLanguage");

@@ -12,12 +12,16 @@ public final class HybridRoutingPolicy {
     public static final String LID_WHISPER_DUAL = "whisper_dual_confidence";
     public static final String LID_ECAPA = "ecapa_voxlingua107";
     public static final String LID_ECAPA_WHISPER_FALLBACK = "ecapa_then_whisper_dual";
+    public static final String LID_WHISPER_TINY = "whisper_tiny_lang_token";
+    public static final String LID_ECAPA_TINY_CASCADE = "ecapa_then_whisper_tiny";
     public static final String FALLBACK_OMNI_EMPTY = "omni_empty_output";
     public static final String FALLBACK_OMNI_ERROR = "omni_error";
     public static final String FALLBACK_OMNI_UNEXPECTED_SCRIPT = "omni_unexpected_script";
     public static final String FALLBACK_OMNI_MISSING = "omni_unavailable_use_small";
     public static final String FALLBACK_LID_ABSTAIN_SMALL = "lid_abstain_use_small";
     public static final String FALLBACK_LID_ABSTAIN_WHISPER_DUAL = "lid_abstain_whisper_dual";
+    public static final String FALLBACK_LID_ABSTAIN_TINY = "lid_abstain_after_tiny";
+    public static final String FALLBACK_ECAPA_ABSTAIN_TINY_DECIDE = "ecapa_abstain_tiny_decide";
     public static final String FALLBACK_LID_ERROR_SMALL = "lid_error_use_small";
 
     private HybridRoutingPolicy() {}
