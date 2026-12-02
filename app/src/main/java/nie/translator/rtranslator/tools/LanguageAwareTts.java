@@ -95,13 +95,15 @@ public final class LanguageAwareTts {
             }
             // Third argument must stay Tiny-Ava for Persian and null (system default) otherwise.
             // Never start android.speech.tts.engine.CHECK_TTS_DATA as an Activity from this path.
-            TextToSpeech created = new TextToSpeech(context, status -> handler.post(() -> {
+            final TextToSpeech[] createdHolder = new TextToSpeech[1];
+            createdHolder[0] = new TextToSpeech(context, status -> handler.post(() -> {
+                TextToSpeech created = createdHolder[0];
                 if (generation != request) return;
                 handler.removeCallbacks(timeout);
                 timeout = null;
                 Log.i("RTranslatorTtsTiming", "init_ms=" + (SystemClock.elapsedRealtime() - initStart) + " cached=0");
                 try {
-                    if (status != TextToSpeech.SUCCESS) {
+                    if (created == null || status != TextToSpeech.SUCCESS) {
                         destroyEngine(created, persian);
                         fail(request, persian);
                         return;
@@ -120,6 +122,7 @@ public final class LanguageAwareTts {
                     fail(request, persian);
                 }
             }), persian ? TtsRouting.TINY_AVA : null);
+            TextToSpeech created = createdHolder[0];
             if (persian) {
                 persianEngine = created;
             } else {
