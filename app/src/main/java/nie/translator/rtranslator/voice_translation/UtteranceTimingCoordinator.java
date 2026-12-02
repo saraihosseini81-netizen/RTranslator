@@ -39,11 +39,11 @@ public final class UtteranceTimingCoordinator {
 
         private Trace(String id) {
             this.id = id;
-            this.createdElapsed = SystemClock.elapsedRealtime();
+            this.createdElapsed = nowElapsed();
         }
 
         public long ageMs() {
-            return SystemClock.elapsedRealtime() - createdElapsed;
+            return nowElapsed() - createdElapsed;
         }
 
         @Nullable
@@ -172,7 +172,16 @@ public final class UtteranceTimingCoordinator {
     }
 
     private static void markInternal(Trace trace, Stage stage) {
-        trace.marks.put(stage, SystemClock.elapsedRealtime());
+        trace.marks.put(stage, nowElapsed());
+    }
+
+    /** SystemClock is unavailable on plain JVM unit tests. */
+    private static long nowElapsed() {
+        try {
+            return SystemClock.elapsedRealtime();
+        } catch (RuntimeException e) {
+            return System.nanoTime() / 1_000_000L;
+        }
     }
 
     private static String stageWire(Stage stage) {
