@@ -302,7 +302,7 @@ public class ConversationService extends VoiceTranslationService {
 
     @Override
     protected boolean isBluetoothHeadsetConnected() {
-        if (audioRouter.isBluetoothCommunicationActive()) return true;
+        if (audioRouter != null && audioRouter.isBluetoothCommunicationActive()) return true;
         if (mVoiceRecorder != null) {
             return mVoiceRecorder.isOnHeadsetSco();
         }

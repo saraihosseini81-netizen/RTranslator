@@ -119,12 +119,13 @@ public abstract class VoiceTranslationService extends GeneralService {
     protected volatile long lastVoiceEndElapsed;
     protected final UtteranceTimingCoordinator utteranceTiming = new UtteranceTimingCoordinator();
     @Nullable private volatile String playbackUtteranceId;
-    protected final ConversationAudioRouter audioRouter = new ConversationAudioRouter(this);
-
+    // Must be constructed in onCreate — Service Context is not attached during field init.
+    protected ConversationAudioRouter audioRouter;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        audioRouter = new ConversationAudioRouter(this);
         mainHandler = new Handler(this.getMainLooper());
         mainTTSHandler = new Handler(this.getMainLooper());
         //reset translator last input and last output text
@@ -167,7 +168,7 @@ public abstract class VoiceTranslationService extends GeneralService {
                     Log.i("RTranslatorTiming", "utterance_id=" + (id != null ? id : "unknown")
                             + " stage=playback_start since_voice_end_ms="
                             + (SystemClock.elapsedRealtime() - end)
-                            + " audio_route=" + audioRouter.currentRoute());
+                            + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                 }
                 lastVoiceEndElapsed = 0;
             }
@@ -215,6 +216,7 @@ public abstract class VoiceTranslationService extends GeneralService {
 
     /** Re-apply routing after headset connect/disconnect without tearing down the service. */
     protected void refreshAudioRoute() {
+        if (audioRouter == null) return;
         ConversationAudioRouter.Snapshot route = audioRouter.refresh();
         Log.i("RTranslatorTiming", "audio_route_refresh=" + route.route + " detail=" + route.detail);
     }
@@ -399,7 +401,7 @@ public abstract class VoiceTranslationService extends GeneralService {
     }
 
     protected boolean isBluetoothHeadsetConnected() {
-        if (audioRouter.isBluetoothCommunicationActive()) return true;
+        if (audioRouter != null && audioRouter.isBluetoothCommunicationActive()) return true;
         return mVoiceRecorder != null && mVoiceRecorder.isOnHeadsetSco();
     }
 
@@ -474,7 +476,9 @@ public abstract class VoiceTranslationService extends GeneralService {
             ttsEngine.shutdown();
         }
         // Restore Android communication routing (clear SCO / communication device).
-        audioRouter.release();
+        if (audioRouter != null) {
+            audioRouter.release();
+        }
         //stop foreground
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             stopForeground(Service.STOP_FOREGROUND_REMOVE);

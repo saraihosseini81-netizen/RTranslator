@@ -318,7 +318,8 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 String utteranceId = languageSession.getUtteranceId();
                 utteranceTiming.markVoiceEnd(utteranceId);
                 Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
-                        + " stage=voice_end audio_route=" + audioRouter.currentRoute());
+                        + " stage=voice_end audio_route="
+                        + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                 // we notify the client
                 WalkieTalkieService.super.notifyVoiceEnd();
                 // we resume tts after a delay, in case the user has not done speaking
