@@ -83,6 +83,7 @@ public class ConversationService extends VoiceTranslationService {
                 if (mVoiceRecognizer != null) {
                     super.onVoiceStart();
                     Log.e("recorder","onVoiceStart");
+                    utteranceTiming.beginVoiceStart();
                     //we notify the client
                     ConversationService.super.notifyVoiceStart();
                 }
@@ -95,7 +96,8 @@ public class ConversationService extends VoiceTranslationService {
                     CustomLocale language = global.getLanguage(true);
                     int sampleRate = getVoiceRecorderSampleRate();
                     if (sampleRate != 0) {
-                        mVoiceRecognizer.recognize(data, SPEECH_BEAM_SIZE, language.getCode());
+                        String utteranceId = utteranceTiming.activeUtteranceId();
+                        mVoiceRecognizer.recognizeWithUtteranceId(data, SPEECH_BEAM_SIZE, language.getCode(), utteranceId);
                     }
                 }
             }
@@ -104,7 +106,8 @@ public class ConversationService extends VoiceTranslationService {
             public void onVoiceEnd() {
                 if (mVoiceRecognizer != null) {
                     super.onVoiceEnd();
-                    Log.i("RTranslatorTiming", "voice_end mode=conversation");
+                    lastVoiceEndElapsed = android.os.SystemClock.elapsedRealtime();
+                    utteranceTiming.markVoiceEnd(utteranceTiming.activeUtteranceId());
                     // the client is notified
                     ConversationService.super.notifyVoiceEnd();
                 }

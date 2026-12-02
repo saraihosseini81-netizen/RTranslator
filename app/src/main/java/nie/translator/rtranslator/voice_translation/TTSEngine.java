@@ -99,7 +99,13 @@ public class TTSEngine {
     }
 
     @Nullable public GuiMessage getExecutingMessage() { Pair<GuiMessage, CustomLocale> p = active; return p == null ? null : p.first; }
-    public void shutdown() { onMain(() -> { stop(); closed = true; }); }
+    public void shutdown() {
+        onMain(() -> {
+            stop();
+            closed = true;
+            tts.shutdown();
+        });
+    }
     public boolean isActive() { return !closed; }
 
     public static abstract class TTSEngineListener {

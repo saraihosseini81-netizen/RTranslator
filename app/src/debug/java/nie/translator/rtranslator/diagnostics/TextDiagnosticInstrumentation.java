@@ -138,6 +138,16 @@ public final class TextDiagnosticInstrumentation extends Instrumentation {
             summary.putString("status", "error");
             summary.putString("reason", e instanceof DiagnosticTimeout ? "initialization_timeout" : "request_or_initialization_failed");
         } finally {
+            // Release ONNX MT graphs (esp. MADLAD) before process exit so a subsequent Mozilla
+            // diagnostic / main-app session does not inherit closed-but-referenced native state.
+            try {
+                Global g = (Global) getTargetContext().getApplicationContext();
+                if (g != null && g.getTranslator() != null) {
+                    WaitResult restore = new WaitResult();
+                    g.restoreMozillaTranslatorAfterDiagnostics(restore.listener());
+                    try { restore.await(); } catch (Exception ignored) { }
+                }
+            } catch (Exception ignored) { }
             finish(resultCode, summary);
             if ("nie.translator.rtranslator:diagnostic".equals(Application.getProcessName())) Process.killProcess(Process.myPid());
         }

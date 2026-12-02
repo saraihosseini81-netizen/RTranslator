@@ -176,20 +176,37 @@ public class Global extends Application implements DefaultLifecycleObserver {
     /**
      * Diagnostics / debug runners only: load an explicit translation mode without writing SharedPreferences.
      * Does not change the persisted production default ({@code selectedTranslationModel}).
+     * In-memory flags are updated so a MADLAD diagnostic session is not left as the active mode.
      */
     public void initializeTranslatorForDiagnostics(int mode, boolean useMozillaForVoiceTranslation,
                                                    boolean useTatoeba, boolean useTranslationDicts,
                                                    Translator.GeneralListener initListener){
+        boolean modeChanged = translator != null && translator.getMode() != mode;
+        boolean flagsChanged = this.useMozillaForVoiceTranslation != useMozillaForVoiceTranslation
+                || this.useTatoeba != useTatoeba
+                || this.useTranslationDictionaries != useTranslationDicts;
+        this.translationMode = mode;
+        this.useMozillaForVoiceTranslation = useMozillaForVoiceTranslation;
+        this.useTatoeba = useTatoeba;
+        this.useTranslationDictionaries = useTranslationDicts;
         if(translator == null) {
             translator = new Translator(this, mode, useMozillaForVoiceTranslation, useTatoeba, useTranslationDicts, initListener);
-        }else if(translator.getMode() != mode
-                || this.useMozillaForVoiceTranslation != useMozillaForVoiceTranslation
-                || this.useTatoeba != useTatoeba
-                || this.useTranslationDictionaries != useTranslationDicts) {
+        }else if(modeChanged || flagsChanged) {
             translator.setTranslationStatus(mode, useMozillaForVoiceTranslation, useTatoeba, useTranslationDicts, initListener);
         }else{
             initListener.onSuccess();
         }
+    }
+
+    /**
+     * Diagnostics-only: switch back to Mozilla Bergamot and release any ONNX MT graphs (MADLAD/NLLB)
+     * without writing SharedPreferences. Model files on disk are preserved.
+     */
+    public void restoreMozillaTranslatorAfterDiagnostics(Translator.GeneralListener initListener) {
+        SharedPreferences prefs = getSharedPreferences("default", Context.MODE_PRIVATE);
+        boolean tatoeba = prefs.getBoolean("useTatoeba", useTatoeba);
+        boolean dicts = prefs.getBoolean("useTranslationDictionaries", useTranslationDictionaries);
+        initializeTranslatorForDiagnostics(Translator.MOZILLA, true, tatoeba, dicts, initListener);
     }
 
     public void initializeSpeechRecognizer(NeuralNetworkApi.InitListener initListener){

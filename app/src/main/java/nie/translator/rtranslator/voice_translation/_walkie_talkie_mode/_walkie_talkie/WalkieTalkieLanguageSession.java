@@ -15,6 +15,7 @@ public final class WalkieTalkieLanguageSession {
     private String utteranceSecondCode;
     private boolean utteranceManualFirst;
     private boolean utteranceManualSecond;
+    private String utteranceId;
 
     public synchronized int getConfiguredRevision() {
         return configuredRevision;
@@ -29,17 +30,19 @@ public final class WalkieTalkieLanguageSession {
         utteranceSecondCode = null;
         utteranceManualFirst = false;
         utteranceManualSecond = false;
+        utteranceId = null;
     }
 
     /** Capture the language pair for the utterance that is about to be recognized. */
     public synchronized void onUtteranceStart(String firstCode, String secondCode,
-            boolean manualFirst, boolean manualSecond) {
+            boolean manualFirst, boolean manualSecond, String utteranceId) {
         discardPendingCallbacks = false;
         utteranceRevision = configuredRevision;
         utteranceFirstCode = firstCode;
         utteranceSecondCode = secondCode;
         utteranceManualFirst = manualFirst;
         utteranceManualSecond = manualSecond;
+        this.utteranceId = utteranceId;
     }
 
     public synchronized boolean shouldProcessCallback() {
@@ -50,12 +53,23 @@ public final class WalkieTalkieLanguageSession {
                 && utteranceSecondCode != null;
     }
 
+    /** True when the callback still belongs to the utterance that started listening. */
+    public synchronized boolean shouldProcessCallback(String callbackUtteranceId) {
+        if (!shouldProcessCallback()) return false;
+        if (callbackUtteranceId == null || utteranceId == null) return true;
+        return utteranceId.equals(callbackUtteranceId);
+    }
+
     public synchronized String getUtteranceFirstCode() {
         return utteranceFirstCode;
     }
 
     public synchronized String getUtteranceSecondCode() {
         return utteranceSecondCode;
+    }
+
+    public synchronized String getUtteranceId() {
+        return utteranceId;
     }
 
     public synchronized boolean isUtteranceManualFirst() {

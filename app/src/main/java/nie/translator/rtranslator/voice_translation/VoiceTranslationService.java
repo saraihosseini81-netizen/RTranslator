@@ -54,7 +54,8 @@ import nie.translator.rtranslator.voice_translation.neural_networks.voice.Record
 
 
 public abstract class VoiceTranslationService extends GeneralService {
-    private static final int TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS = 500;
+    /** Pure post-TTS wait before mic restart; reduced from 500ms (measured as idle delay). */
+    private static final int TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS = 200;
 
     public static final int AUTO_LANGUAGE = 0;
     public static final int FIRST_LANGUAGE = 1;
@@ -116,6 +117,8 @@ public abstract class VoiceTranslationService extends GeneralService {
     private boolean ttsSuppressedMic;
     @Nullable private Runnable pendingMicRecovery;
     protected volatile long lastVoiceEndElapsed;
+    protected final UtteranceTimingCoordinator utteranceTiming = new UtteranceTimingCoordinator();
+    @Nullable private volatile String playbackUtteranceId;
 
 
     @Override
@@ -138,6 +141,12 @@ public abstract class VoiceTranslationService extends GeneralService {
             void onUtteranceStarting(GuiMessage message, boolean first) {
                 if (pendingMicRecovery != null) mainHandler.removeCallbacks(pendingMicRecovery);
                 pendingMicRecovery = null;
+                String correlated = utteranceTiming.utteranceIdForResult(message.getMessageID());
+                if (correlated == null) correlated = utteranceTiming.activeUtteranceId();
+                playbackUtteranceId = correlated;
+                if (correlated != null) {
+                    utteranceTiming.mark(correlated, UtteranceTimingCoordinator.Stage.TTS_INIT);
+                }
                 notifyTTSStarted(String.valueOf(message.getMessageID()));
                 if (first && shouldDeactivateMicDuringTTS() && isMicAutomatic) {
                     ttsSuppressedMic = true;
@@ -148,9 +157,15 @@ public abstract class VoiceTranslationService extends GeneralService {
 
             @Override
             void onPlaybackStarted() {
+                String id = playbackUtteranceId;
+                if (id != null) {
+                    utteranceTiming.mark(id, UtteranceTimingCoordinator.Stage.PLAYBACK_START);
+                }
                 long end = lastVoiceEndElapsed;
                 if (end > 0 && SystemClock.elapsedRealtime() - end < 30000) {
-                    Log.i("RTranslatorTiming", "latest_voice_end_to_audio_ms=" + (SystemClock.elapsedRealtime() - end));
+                    Log.i("RTranslatorTiming", "utterance_id=" + (id != null ? id : "unknown")
+                            + " stage=playback_start since_voice_end_ms="
+                            + (SystemClock.elapsedRealtime() - end));
                 }
                 lastVoiceEndElapsed = 0;
             }
@@ -165,6 +180,11 @@ public abstract class VoiceTranslationService extends GeneralService {
             void onUtteranceFinished(GuiMessage message, boolean last) {
                 if(message != null) {
                     notifyTTSDone(String.valueOf(message.getMessageID()));
+                    utteranceTiming.unbindResultId(message.getMessageID());
+                }
+                String id = playbackUtteranceId;
+                if (id != null) {
+                    utteranceTiming.mark(id, UtteranceTimingCoordinator.Stage.PLAYBACK_DONE);
                 }
                 if (last && ttsSuppressedMic && !serviceStopping) {
                     scheduleMicRecoveryAfterTts();
@@ -282,12 +302,23 @@ public abstract class VoiceTranslationService extends GeneralService {
             ttsSuppressedMic = false;
             // Restore UI even in manual/mute; mayRestart alone decides whether capture restarts.
             notifyMicActivated();
+            long recoveryMs = SystemClock.elapsedRealtime() - finishedAt;
+            String id = playbackUtteranceId;
             if (MicRecoveryPolicy.mayRestart(false, isMicMute, isMicAutomatic, false, false)) {
                 startVoiceRecorder();
-                Log.i("RTranslatorTiming", "mic_recovery_ms=" + (SystemClock.elapsedRealtime() - finishedAt));
+                if (id != null) {
+                    utteranceTiming.mark(id, UtteranceTimingCoordinator.Stage.MIC_RECOVERY, recoveryMs);
+                } else {
+                    Log.i("RTranslatorTiming", "mic_recovery_ms=" + recoveryMs);
+                }
             } else {
-                Log.i("RTranslatorTiming", "mic_ui_restored_without_recorder");
+                if (id != null) {
+                    utteranceTiming.mark(id, UtteranceTimingCoordinator.Stage.MIC_RECOVERY, recoveryMs);
+                } else {
+                    Log.i("RTranslatorTiming", "mic_ui_restored_without_recorder");
+                }
             }
+            playbackUtteranceId = null;
         };
         mainHandler.postDelayed(pendingMicRecovery, TIME_BEFORE_REACTIVATING_MIC_AFTER_TTS);
     }

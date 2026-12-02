@@ -174,16 +174,36 @@ public class Translator extends NeuralNetworkApi {
 
     private void onnxTranslationModelCleanup(int mode) throws OrtException {
         if (mode == NLLB || mode == NLLB_CACHE || mode == MADLAD || mode == MADLAD_CACHE) {
-            encoderSession.close();
-            decoderSession.close();
-            cacheInitSession.close();
-            if (mode == MADLAD_CACHE) {
-                embedSession.close();
-            } else {
-                embedAndLmHeadSession.close();
+            if (encoderSession != null) {
+                encoderSession.close();
+                encoderSession = null;
             }
+            if (decoderSession != null) {
+                decoderSession.close();
+                decoderSession = null;
+            }
+            if (cacheInitSession != null) {
+                cacheInitSession.close();
+                cacheInitSession = null;
+            }
+            if (mode == MADLAD_CACHE) {
+                if (embedSession != null) {
+                    embedSession.close();
+                    embedSession = null;
+                }
+            } else if (embedAndLmHeadSession != null) {
+                embedAndLmHeadSession.close();
+                embedAndLmHeadSession = null;
+            }
+            // Native OrtSession.close() frees graphs; drop strong refs so the JVM can reclaim
+            // associated direct buffers after heavy MADLAD/NLLB diagnostic runs.
+            System.gc();
         } else if(mode == HY_MT) {
-            decoderSession.close();
+            if (decoderSession != null) {
+                decoderSession.close();
+                decoderSession = null;
+            }
+            System.gc();
         }
     }
 
@@ -797,8 +817,8 @@ public class Translator extends NeuralNetworkApi {
                 }
             }
             long inferenceDurationMs = android.os.SystemClock.elapsedRealtime() - monotonicTranslationStart;
-            android.util.Log.i("RTranslatorTiming", "translation_ms=" + inferenceDurationMs);
-            if (nie.translator.rtranslator.BuildConfig.DEBUG && responseListener != null) mainHandler.post(() -> responseListener.onInferenceDuration(inferenceDurationMs));
+            android.util.Log.i("RTranslatorTiming", "stage=translation_done duration_ms=" + inferenceDurationMs);
+            if (responseListener != null) mainHandler.post(() -> responseListener.onInferenceDuration(inferenceDurationMs));
             if (saveResults) {
                 lastOutputText = new GuiMessage(new Message(global, finalResult), inputLanguage, outputLanguage, currentResultID, false, true);
             }

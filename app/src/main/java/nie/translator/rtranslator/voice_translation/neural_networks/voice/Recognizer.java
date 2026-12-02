@@ -37,13 +37,14 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 
+import androidx.annotation.Nullable;
+
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 import ai.onnxruntime.extensions.OrtxPackage;
 import nie.translator.rtranslator.Global;
-import nie.translator.rtranslator.BuildConfig;
 import nie.translator.rtranslator.R;
 import nie.translator.rtranslator.tools.CustomLocale;
 import nie.translator.rtranslator.tools.ErrorCodes;
@@ -268,24 +269,22 @@ public class Recognizer extends NeuralNetworkApi {
      * @param data The audio data.
      */
     public void recognize(final float[] data, int beamSize, final String languageCode) {
-        new Thread("recognizer"){
-            @Override
-            public void run() {
-                super.run();
-                synchronized (lock) {
-                    Log.e("recognizer","recognizingCalled");
-                    if (data != null) {
-                        dataToRecognize.addLast(new DataContainer(data, beamSize, languageCode));
-                        if (dataToRecognize.size() >= 1 && !recognizing) {
-                            recognize();
-                        }
-                    }
-                }
-            }
-        }.start();
+        recognizeWithUtteranceId(data, beamSize, languageCode, null, null);
     }
 
     public void recognize(final float[] data, int beamSize, final String languageCode1, final String languageCode2) {
+        recognizeWithUtteranceId(data, beamSize, languageCode1, languageCode2, null);
+    }
+
+    /** Same as {@link #recognize(float[], int, String)} with an external non-content utterance id. */
+    public void recognizeWithUtteranceId(final float[] data, int beamSize, final String languageCode,
+                                         @Nullable final String utteranceId) {
+        recognizeWithUtteranceId(data, beamSize, languageCode, null, utteranceId);
+    }
+
+    /** Same as {@link #recognize(float[], int, String, String)} with an external non-content utterance id. */
+    public void recognizeWithUtteranceId(final float[] data, int beamSize, final String languageCode1,
+                                         @Nullable final String languageCode2, @Nullable final String utteranceId) {
         new Thread("recognizer"){
             @Override
             public void run() {
@@ -293,7 +292,7 @@ public class Recognizer extends NeuralNetworkApi {
                 synchronized (lock) {
                     Log.e("recognizer","recognizingCalled");
                     if (data != null) {
-                        dataToRecognize.addLast(new DataContainer(data, beamSize, languageCode1, languageCode2));
+                        dataToRecognize.addLast(new DataContainer(data, beamSize, languageCode1, languageCode2, utteranceId));
                         if (dataToRecognize.size() >= 1 && !recognizing) {
                             recognize();
                         }
@@ -326,7 +325,7 @@ public class Recognizer extends NeuralNetworkApi {
                     long preprocessingStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputsInit = initSession.run(initInputs);
                     long preprocessMs = SystemClock.elapsedRealtime() - preprocessingStarted;
-                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_preprocess_ms=" + preprocessMs);
+                    Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " stage=audio_preprocess duration_ms=" + preprocessMs);
                     OnnxTensor outputInit = (OnnxTensor) outputsInit.get(0);
                     android.util.Log.i("performance", "pre ops done in: " + (System.currentTimeMillis()-time) + "ms");
                     audioTensor.close();
@@ -337,7 +336,8 @@ public class Recognizer extends NeuralNetworkApi {
                     long encoderStarted = SystemClock.elapsedRealtime();
                     OrtSession.Result outputs = encoderSession.run(inputs);
                     long encoderMs = SystemClock.elapsedRealtime() - encoderStarted;
-                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_encoder_ms=" + encoderMs + " candidates=" + (data.languageCode2 == null ? 1 : 2));
+                    Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " stage=asr_encoder duration_ms=" + encoderMs
+                            + " candidates=" + (data.languageCode2 == null ? 1 : 2));
                     OnnxTensor outputEncoder = (OnnxTensor) outputs.get(0);
                     android.util.Log.i("performance", "Encoder done in: " + (SystemClock.elapsedRealtime() - startTimeInMs) + "ms");
 
@@ -508,7 +508,8 @@ public class Recognizer extends NeuralNetworkApi {
                     }
 
                     long decoderMs = SystemClock.elapsedRealtime() - decoderStarted;
-                    if (BuildConfig.DEBUG) Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " whisper_decoder_ms=" + decoderMs + " candidates=" + batchSize);
+                    Log.i("RTranslatorTiming", "utterance_id=" + data.utteranceId + " stage=asr_decoder duration_ms=" + decoderMs
+                            + " candidates=" + batchSize);
                     notifyUtteranceTiming(data.utteranceId, preprocessMs, encoderMs, decoderMs);
                     if(batchSize == 2) {
                         //we normalize the scores based on the number of tokens of the respective sequence
@@ -698,23 +699,19 @@ public class Recognizer extends NeuralNetworkApi {
 
 
     private static class DataContainer{
-        private final String utteranceId = UUID.randomUUID().toString();
+        private final String utteranceId;
         private float[] data;
         private String languageCode;
         private String languageCode2;
         private int beamSize;
 
-        private DataContainer(float[] data, int beamSize, String languageCode){
-            this.data = data;
-            this.beamSize = beamSize;
-            this.languageCode = languageCode;
-        }
-
-        private DataContainer(float[] data, int beamSize, String languageCode, String languageCode2){
+        private DataContainer(float[] data, int beamSize, String languageCode, @Nullable String languageCode2,
+                              @Nullable String utteranceId){
             this.data = data;
             this.beamSize = beamSize;
             this.languageCode = languageCode;
             this.languageCode2 = languageCode2;
+            this.utteranceId = utteranceId != null ? utteranceId : UUID.randomUUID().toString();
         }
     }
 }
