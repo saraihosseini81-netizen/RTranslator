@@ -469,9 +469,16 @@ public class Recorder {
                 continue;
             }
             this.sampleRate = sampleRate;
-            AudioRecord audioRecord = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, CHANNEL, ENCODING, minSizeInBytes);   //the option MIC produce better results than the option VOICE_RECOGNITION
+            // VOICE_COMMUNICATION follows the active HFP/SCO communication device more reliably
+            // than MIC when a Bluetooth headset route is enabled. MIC remains for phone-only paths.
+            int audioSource = useBluetoothHeadset
+                    ? MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                    : MediaRecorder.AudioSource.MIC;
+            AudioRecord audioRecord = new AudioRecord(audioSource, sampleRate, CHANNEL, ENCODING, minSizeInBytes);
             //audioRecord.setPreferredDevice()
             if (audioRecord.getState() == AudioRecord.STATE_INITIALIZED) {
+                Log.i(TAG, "audio_source=" + (useBluetoothHeadset ? "voice_communication" : "mic")
+                        + " sample_rate=" + sampleRate);
                 int minReadSize = (minSizeInBytes/4)*2;
                 readSize = (int) (VAD_FRAME_SIZE * Math.ceil((float) minReadSize / VAD_FRAME_SIZE));  //readSize will be the closed multiple of VAD_FRAME_SIZE that is > minReadSize
                 mBuffer = new float[((MAX_SPEECH_LENGTH_MILLIS+1000)/1000)*sampleRate];  //the buffer size will be larger (by one second) than the audio data of duration MAX_SPEECH_LENGTH_MILLIS

@@ -532,7 +532,8 @@ public class Recognizer extends NeuralNetworkApi {
                         android.util.Log.i("score", "score: " + outputProbability1);
 
                         outputs.close();
-                        notifyResult(correctText(finalText), data.languageCode, outputProbability1, true);
+                        notifyResult(correctText(finalText), data.languageCode, outputProbability1, true,
+                                data.utteranceId);
 
                     }else{
                         String firstText = UNDEFINED_TEXT;
@@ -559,7 +560,8 @@ public class Recognizer extends NeuralNetworkApi {
                         android.util.Log.i("result", "score 1: " + outputProbability1);
                         android.util.Log.i("result", "score 2: " + outputProbability2);
 
-                        notifyMultiResult(correctText(firstText), data.languageCode, outputProbability1, correctText(secondText), data.languageCode2, outputProbability2);
+                        notifyMultiResult(correctText(firstText), data.languageCode, outputProbability1,
+                                correctText(secondText), data.languageCode2, outputProbability2, data.utteranceId);
                     }
                     //closing all results
                     outputs.close();
@@ -676,15 +678,19 @@ public class Recognizer extends NeuralNetworkApi {
         }
     }
 
-    private void notifyResult(String text, String languageCode, double confidenceScore, boolean isFinal) {
+    private void notifyResult(String text, String languageCode, double confidenceScore, boolean isFinal,
+                              String utteranceId) {
         for (int i = 0; i < callbacks.size(); i++) {
-            callbacks.get(i).onSpeechRecognizedResult(text, languageCode, confidenceScore, isFinal);
+            callbacks.get(i).onSpeechRecognizedResult(text, languageCode, confidenceScore, isFinal, utteranceId);
         }
     }
 
-    private void notifyMultiResult(String text1, String languageCode1, double confidenceScore1, String text2, String languageCode2, double confidenceScore2) {
+    private void notifyMultiResult(String text1, String languageCode1, double confidenceScore1,
+                                   String text2, String languageCode2, double confidenceScore2,
+                                   String utteranceId) {
         for (int i = 0; i < multiCallbacks.size(); i++) {
-            multiCallbacks.get(i).onSpeechRecognizedResult(text1, languageCode1, confidenceScore1, text2, languageCode2, confidenceScore2);
+            multiCallbacks.get(i).onSpeechRecognizedResult(
+                    text1, languageCode1, confidenceScore1, text2, languageCode2, confidenceScore2, utteranceId);
         }
     }
 

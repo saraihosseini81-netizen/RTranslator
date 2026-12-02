@@ -41,6 +41,7 @@ import nie.translator.rtranslator.voice_translation.VoiceTranslationService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApiResult;
 import nie.translator.rtranslator.voice_translation.neural_networks.translation.Translator;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.EnhancedPersianAsrPolicy;
+import nie.translator.rtranslator.voice_translation.neural_networks.voice.LiveAudioPipelineStats;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.OptionalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recognizer;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.RecognizerListener;
@@ -212,10 +213,12 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 break;
                             case STOP_RECOGNIZING_FIRST_LANGUAGE:
-                                manualRecognizingFirstLanguage = false;
+                                // Finalize capture before clearing the live flag; utterance routing
+                                // still uses WalkieTalkieLanguageSession frozen at voice_start.
                                 if(mVoiceRecorder != null) {
                                     mVoiceRecorder.stopRecording();
                                 }
+                                manualRecognizingFirstLanguage = false;
                                 Log.d("voice", "stopped manual listening left");
                                 break;
                             case START_RECOGNIZING_SECOND_LANGUAGE:
@@ -229,10 +232,10 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 break;
                             case STOP_RECOGNIZING_SECOND_LANGUAGE:
-                                manualRecognizingSecondLanguage = false;
                                 if(mVoiceRecorder != null) {
                                     mVoiceRecorder.stopRecording();
                                 }
+                                manualRecognizingSecondLanguage = false;
                                 Log.d("voice", "stopped manual listening right");
                                 break;
                             case START_RECOGNIZING_AUTO_LANGUAGE:
@@ -286,20 +289,33 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 String utteranceId = languageSession.getUtteranceId();
                 String utteranceFirst = languageSession.getUtteranceFirstCode();
                 String utteranceSecond = languageSession.getUtteranceSecondCode();
-                Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
-                        + " recognition_mode=" + (isMicAutomatic ? "automatic" : (manualRecognizingAutoLanguage ? "manual_dual" : "manual_single")));
                 Global app = (Global) getApplication();
                 boolean enhanced = app.isEnhancedPersianSpeechRecognition();
+                String mode = isMicAutomatic ? "automatic"
+                        : (manualRecognizingAutoLanguage ? "manual_dual" : "manual_single");
+                LiveAudioPipelineStats.Snapshot rawStats = LiveAudioPipelineStats.measure(data);
                 if (!enhanced) {
                     closeOptionalOmnilingual();
                 }
                 if (languageSession.isUtteranceManualFirst()) {
+                    String engine = EnhancedPersianAsrPolicy.engineFor(enhanced, true, utteranceFirst);
+                    Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                            + " recognition_mode=" + mode + " asr_engine=" + engine
+                            + " audio_ms=" + rawStats.durationMs + " peak=" + rawStats.peak
+                            + " rms=" + rawStats.rms + " clips=" + rawStats.clipCount
+                            + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                     if (EnhancedPersianAsrPolicy.useOmnilingual(enhanced, true, utteranceFirst)) {
                         recognizeWithOptionalOmnilingual(data, utteranceFirst, utteranceSecond, true, utteranceId);
                     } else {
                         speechRecognizer.recognizeWithUtteranceId(data, SPEECH_BEAM_SIZE, utteranceFirst, utteranceId);
                     }
                 } else if (languageSession.isUtteranceManualSecond()) {
+                    String engine = EnhancedPersianAsrPolicy.engineFor(enhanced, true, utteranceSecond);
+                    Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                            + " recognition_mode=" + mode + " asr_engine=" + engine
+                            + " audio_ms=" + rawStats.durationMs + " peak=" + rawStats.peak
+                            + " rms=" + rawStats.rms + " clips=" + rawStats.clipCount
+                            + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                     if (EnhancedPersianAsrPolicy.useOmnilingual(enhanced, true, utteranceSecond)) {
                         recognizeWithOptionalOmnilingual(data, utteranceSecond, utteranceFirst, false, utteranceId);
                     } else {
@@ -307,6 +323,13 @@ public class WalkieTalkieService extends VoiceTranslationService {
                     }
                 } else {
                     // automatic or manual dual: production Whisper Small only (never auto-hybrid)
+                    Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                            + " recognition_mode=" + mode
+                            + " asr_engine=" + EnhancedPersianAsrPolicy.ENGINE_SMALL
+                            + " enhanced_pref=" + enhanced
+                            + " audio_ms=" + rawStats.durationMs + " peak=" + rawStats.peak
+                            + " rms=" + rawStats.rms + " clips=" + rawStats.clipCount
+                            + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                     speechRecognizer.recognizeWithUtteranceId(data, SPEECH_BEAM_SIZE, utteranceFirst, utteranceSecond, utteranceId);
                 }
             }
@@ -341,7 +364,14 @@ public class WalkieTalkieService extends VoiceTranslationService {
         speechRecognizerCallback = new RecognizerMultiListener() {
             @Override
             public void onSpeechRecognizedResult(String text1, String languageCode1, double confidenceScore1, String text2, String languageCode2, double confidenceScore2) {
-                String utteranceId = languageSession.getUtteranceId();
+                onSpeechRecognizedResult(text1, languageCode1, confidenceScore1, text2, languageCode2, confidenceScore2,
+                        languageSession.getUtteranceId());
+            }
+
+            @Override
+            public void onSpeechRecognizedResult(String text1, String languageCode1, double confidenceScore1,
+                                                 String text2, String languageCode2, double confidenceScore2,
+                                                 String utteranceId) {
                 if (!languageSession.shouldProcessCallback(utteranceId)) {
                     return;
                 }
@@ -362,7 +392,12 @@ public class WalkieTalkieService extends VoiceTranslationService {
         speechRecognizerSingleCallback = new RecognizerListener() {
             @Override
             public void onSpeechRecognizedResult(String text, String languageCode, double confidenceScore, boolean isFinal) {
-                String utteranceId = languageSession.getUtteranceId();
+                onSpeechRecognizedResult(text, languageCode, confidenceScore, isFinal, languageSession.getUtteranceId());
+            }
+
+            @Override
+            public void onSpeechRecognizedResult(String text, String languageCode, double confidenceScore,
+                                                 boolean isFinal, String utteranceId) {
                 if (!languageSession.shouldProcessCallback(utteranceId)) {
                     return;
                 }
@@ -537,17 +572,29 @@ public class WalkieTalkieService extends VoiceTranslationService {
      */
     private void recognizeWithOptionalOmnilingual(float[] data, String sourceCode, String targetCode,
                                                   boolean firstSide, String utteranceId) {
-        final float[] audio = data;
+        // Live manual capture often includes leading/trailing silence; diagnostic WAVs are trimmed.
+        final LiveAudioPipelineStats.Trimmed trimmed =
+                LiveAudioPipelineStats.trimSilence(data, LiveAudioPipelineStats.DEFAULT_TRIM_AMPLITUDE);
+        final float[] audio = trimmed.samples != null ? trimmed.samples : data;
+        final LiveAudioPipelineStats.Snapshot stats = trimmed.stats;
         final CustomLocale source = resolveUtteranceLocale(sourceCode, firstSide ? firstLanguage : secondLanguage);
         final CustomLocale target = resolveUtteranceLocale(targetCode, firstSide ? secondLanguage : firstLanguage);
         new Thread(() -> {
             try {
                 OptionalOmnilingualCtcRecognizer omni = ensureOptionalOmnilingual();
                 if (omni == null) {
+                    Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                            + " asr_engine=" + EnhancedPersianAsrPolicy.ENGINE_SMALL
+                            + " fallback_reason=omni_unavailable"
+                            + " audio_ms=" + stats.durationMs + " peak=" + stats.peak + " rms=" + stats.rms
+                            + " trim_lead=" + stats.trimmedLeadingSamples
+                            + " trim_trail=" + stats.trimmedTrailingSamples);
                     speechRecognizer.recognizeWithUtteranceId(audio, SPEECH_BEAM_SIZE, sourceCode, utteranceId);
                     return;
                 }
+                long wallStart = SystemClock.elapsedRealtime();
                 OptionalOmnilingualCtcRecognizer.Hypothesis hyp = omni.recognize(audio, sourceCode);
+                long wallMs = SystemClock.elapsedRealtime() - wallStart;
                 String text = hyp != null ? hyp.text : null;
                 if (hyp != null && hyp.timing != null) {
                     utteranceTiming.mark(utteranceId != null ? utteranceId : hyp.timing.utteranceId,
@@ -557,17 +604,38 @@ public class WalkieTalkieService extends VoiceTranslationService {
                     utteranceTiming.mark(utteranceId != null ? utteranceId : hyp.timing.utteranceId,
                             UtteranceTimingCoordinator.Stage.ASR_DECODER, hyp.timing.decoderMs);
                 }
-                if (text == null || text.trim().isEmpty() || unexpectedPersianOmniTranscript(text)) {
-                    Log.i("walkieTalkie", "optional_omni_fallback_small");
+                boolean empty = text == null || text.trim().isEmpty();
+                boolean latinDump = !empty && unexpectedPersianOmniTranscript(text);
+                if (empty || latinDump) {
+                    String reason = empty ? "omni_empty" : "omni_latin_dump";
+                    Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                            + " asr_engine=" + EnhancedPersianAsrPolicy.ENGINE_SMALL
+                            + " fallback_reason=" + reason
+                            + " omni_wall_ms=" + wallMs
+                            + " audio_ms=" + stats.durationMs + " peak=" + stats.peak + " rms=" + stats.rms
+                            + " clips=" + stats.clipCount
+                            + " trim_lead=" + stats.trimmedLeadingSamples
+                            + " trim_trail=" + stats.trimmedTrailingSamples);
+                    // Sequential Omni-then-Whisper is the measured cause of delayed manual finalization.
                     speechRecognizer.recognizeWithUtteranceId(audio, SPEECH_BEAM_SIZE, sourceCode, utteranceId);
                     return;
                 }
+                Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                        + " asr_engine=" + EnhancedPersianAsrPolicy.ENGINE_OMNI
+                        + " omni_wall_ms=" + wallMs
+                        + " audio_ms=" + stats.durationMs + " peak=" + stats.peak + " rms=" + stats.rms
+                        + " clips=" + stats.clipCount
+                        + " trim_lead=" + stats.trimmedLeadingSamples
+                        + " trim_trail=" + stats.trimmedTrailingSamples);
                 utteranceTiming.mark(utteranceId, UtteranceTimingCoordinator.Stage.ASR_DONE);
                 Translator.TranslateListener listener = firstSide
                         ? firstResultTranslateListener : secondResultTranslateListener;
                 translate(text, source, target, TRANSLATOR_BEAM_SIZE, false, listener);
             } catch (Exception e) {
                 Log.w("walkieTalkie", "optional_omni_error_fallback_small", e);
+                Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                        + " asr_engine=" + EnhancedPersianAsrPolicy.ENGINE_SMALL
+                        + " fallback_reason=omni_exception");
                 optionalOmniInitFailed = true;
                 closeOptionalOmnilingual();
                 speechRecognizer.recognizeWithUtteranceId(audio, SPEECH_BEAM_SIZE, sourceCode, utteranceId);

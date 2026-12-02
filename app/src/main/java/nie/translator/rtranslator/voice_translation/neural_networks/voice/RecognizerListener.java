@@ -21,4 +21,13 @@ import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetwor
 
 public interface RecognizerListener extends NeuralNetworkApiListener {
     void onSpeechRecognizedResult(String text, String languageCode, double confidenceScore, boolean isFinal);
+
+    /**
+     * Prefer this overload: {@code utteranceId} is the recognition request id, not whatever
+     * utterance may have started while ASR was still running.
+     */
+    default void onSpeechRecognizedResult(String text, String languageCode, double confidenceScore,
+                                          boolean isFinal, String utteranceId) {
+        onSpeechRecognizedResult(text, languageCode, confidenceScore, isFinal);
+    }
 }

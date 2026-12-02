@@ -19,5 +19,13 @@ package nie.translator.rtranslator.voice_translation.neural_networks.voice;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApiListener;
 
 public interface RecognizerMultiListener extends NeuralNetworkApiListener {
-    void onSpeechRecognizedResult(String text1, String languageCode1, double confidenceScore1, String text2, String languageCode2, double confidenceScore2);
+    void onSpeechRecognizedResult(String text1, String languageCode1, double confidenceScore1,
+                                  String text2, String languageCode2, double confidenceScore2);
+
+    /** Same as above with the recognition request utterance id for correlation. */
+    default void onSpeechRecognizedResult(String text1, String languageCode1, double confidenceScore1,
+                                          String text2, String languageCode2, double confidenceScore2,
+                                          String utteranceId) {
+        onSpeechRecognizedResult(text1, languageCode1, confidenceScore1, text2, languageCode2, confidenceScore2);
+    }
 }
