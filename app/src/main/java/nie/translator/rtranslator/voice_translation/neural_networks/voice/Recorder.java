@@ -228,7 +228,14 @@ public class Recorder {
                     }
                     if(found) {
                         connectedBleHeadset = null;
-                        audioManager.stopBluetoothSco();
+                        try {
+                            audioManager.setBluetoothScoOn(false);
+                            audioManager.stopBluetoothSco();
+                        } catch (RuntimeException ignored) {
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try { audioManager.clearCommunicationDevice(); } catch (RuntimeException ignored) { }
+                        }
                         if (bluetoothHeadsetCallback != null) {
                             bluetoothHeadsetCallback.onScoAudioDisconnected();
                         }
@@ -359,7 +366,14 @@ public class Recorder {
                 if (useBluetoothHeadset) {
                     if (audioDeviceCallback != null) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
                     if (connectedBleHeadset != null) {
-                        audioManager.stopBluetoothSco();
+                        try {
+                            audioManager.setBluetoothScoOn(false);
+                            audioManager.stopBluetoothSco();
+                        } catch (RuntimeException ignored) {
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try { audioManager.clearCommunicationDevice(); } catch (RuntimeException ignored) { }
+                        }
                         connectedBleHeadset = null;
                     }
                 }
@@ -805,18 +819,45 @@ public class Recorder {
     }
 
     private boolean setBLEHeadsetConnection(){
+        if (audioManager == null) return false;
+        // Prefer Android 12+ communication-device API for HFP/SCO (mic+earpiece together).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            List<AudioDeviceInfo> communication = audioManager.getAvailableCommunicationDevices();
+            if (communication != null) {
+                for (AudioDeviceInfo device : communication) {
+                    if (device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                        try {
+                            if (audioManager.setCommunicationDevice(device)) {
+                                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                                connectedBleHeadset = device;
+                                if (mAudioRecord != null) {
+                                    mAudioRecord.setPreferredDevice(device);
+                                }
+                                return true;
+                            }
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                }
+            }
+        }
         AudioDeviceInfo[] allDeviceInfo = audioManager.getDevices(GET_DEVICES_INPUTS);
         for (AudioDeviceInfo device : allDeviceInfo) {
             int deviceType = device.getType();
             if (deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
                 if (mAudioRecord != null) {
+                    audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
                     audioManager.startBluetoothSco();
+                    audioManager.setBluetoothScoOn(true);
+                    mAudioRecord.setPreferredDevice(device);
                     connectedBleHeadset = device;
                 }
                 return true;
             }
-            if(deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET || deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP){  //untested
-                if(mAudioRecord != null) {
+            // BLE headset may expose a capture device; A2DP is output-only and must not be
+            // treated as a bidirectional conversation mic route.
+            if (deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET) {
+                if (mAudioRecord != null) {
                     boolean success = mAudioRecord.setPreferredDevice(device);
                     if (success) {
                         connectedBleHeadset = device;

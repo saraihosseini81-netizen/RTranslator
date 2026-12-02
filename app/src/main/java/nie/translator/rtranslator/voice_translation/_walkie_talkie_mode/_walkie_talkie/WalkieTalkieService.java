@@ -317,6 +317,8 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 lastVoiceEndElapsed = SystemClock.elapsedRealtime();
                 String utteranceId = languageSession.getUtteranceId();
                 utteranceTiming.markVoiceEnd(utteranceId);
+                Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                        + " stage=voice_end audio_route=" + audioRouter.currentRoute());
                 // we notify the client
                 WalkieTalkieService.super.notifyVoiceEnd();
                 // we resume tts after a delay, in case the user has not done speaking
@@ -484,9 +486,11 @@ public class WalkieTalkieService extends VoiceTranslationService {
 
     public void initializeVoiceRecorder(){
         if (Tools.hasPermissions(this, Global.REQUIRED_PERMISSIONS_VOICE)) {
-            //voice recorder initialization
+            // Enable headset HFP/SCO routing (same path as Conversation). This is audio I/O
+            // routing, not BluetoothCommunicator phone-to-phone messaging.
             Global global = (Global) getApplication();
-            super.mVoiceRecorder = new Recorder(global, false, mVoiceCallback, null, global.getVad());
+            super.mVoiceRecorder = new Recorder(global, true, mVoiceCallback, null, global.getVad());
+            refreshAudioRoute();
         }
     }
 

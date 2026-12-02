@@ -288,6 +288,7 @@ public class ConversationService extends VoiceTranslationService {
         if (Tools.hasPermissions(this, Global.REQUIRED_PERMISSIONS_VOICE)) {
             //voice recorder initialization
             super.mVoiceRecorder = new Recorder((Global) getApplication(), true, mVoiceCallback, new BluetoothHeadsetCallback(), global.getVad());
+            refreshAudioRoute();
         }
     }
 
@@ -300,17 +301,12 @@ public class ConversationService extends VoiceTranslationService {
     }
 
     @Override
-    protected boolean shouldDeactivateMicDuringTTS() {
-        return !isBluetoothHeadsetConnected();
-    }
-
-    @Override
     protected boolean isBluetoothHeadsetConnected() {
-        if(mVoiceRecorder != null) {
+        if (audioRouter.isBluetoothCommunicationActive()) return true;
+        if (mVoiceRecorder != null) {
             return mVoiceRecorder.isOnHeadsetSco();
-        }else {
-            return false;
         }
+        return false;
     }
 
     @Override
@@ -341,6 +337,7 @@ public class ConversationService extends VoiceTranslationService {
 
         @Override
         public void onScoAudioConnected() {
+            refreshAudioRoute();
             Bundle bundle = new Bundle();
             bundle.putInt("callback", ON_CONNECTED_BLUETOOTH_HEADSET);
             notifyToClient(bundle);
@@ -348,6 +345,7 @@ public class ConversationService extends VoiceTranslationService {
 
         @Override
         public void onScoAudioDisconnected() {
+            refreshAudioRoute();
             Bundle bundle = new Bundle();
             bundle.putInt("callback", ON_DISCONNECTED_BLUETOOTH_HEADSET);
             notifyToClient(bundle);
@@ -371,12 +369,14 @@ public class ConversationService extends VoiceTranslationService {
         }
 
         public void onScoAudioConnected() {
+            refreshAudioRoute();
             Bundle bundle = new Bundle();
             bundle.putInt("callback", ON_CONNECTED_BLUETOOTH_HEADSET);
             notifyToClient(bundle);
         }
 
         public void onScoAudioDisconnected() {
+            refreshAudioRoute();
             Bundle bundle = new Bundle();
             bundle.putInt("callback", ON_DISCONNECTED_BLUETOOTH_HEADSET);
             notifyToClient(bundle);
