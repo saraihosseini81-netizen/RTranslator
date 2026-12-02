@@ -3,7 +3,9 @@
 **Pref تأییدشده روی دستگاه:** `enhancedPersianSpeechRecognition=true`  
 **زبان‌ها هنگام بررسی:** `firstLanguage=fa`, `secondLanguage=fi`  
 **هدست:** JBL TUNE235NC TWS متصل  
-**Commit پایه نصب‌شده قبل از اصلاحات 9C:** `96a09a7`
+**Commit پایه قبل از اصلاحات 9C:** `96a09a7`  
+**Commit نصب‌شده پس از اصلاحات 9C:** `fd6516f` (`adb install -r`، cert `2515f448…0e73`، Enhanced همچنان `true`، مدل‌ها intact)  
+**پاکسازی:** آخرین APK `fd6516f` + rollback `96a09a7`؛ حدود ۱۳۶۸ MB آزاد شد.
 
 ## یافتهٔ کلیدی (تفکیک شواهد)
 
