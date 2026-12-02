@@ -69,7 +69,7 @@ public final class UtteranceTimingCoordinator {
         active.set(trace);
         retained.put(trace.id, trace);
         markInternal(trace, Stage.VOICE_START);
-        Log.i(TAG, "utterance_id=" + trace.id + " stage=voice_start");
+        logInfo("utterance_id=" + trace.id + " stage=voice_start");
         return trace;
     }
 
@@ -77,7 +77,7 @@ public final class UtteranceTimingCoordinator {
         Trace trace = resolve(utteranceId, true);
         if (trace == null) return;
         markInternal(trace, Stage.VOICE_END);
-        Log.i(TAG, "utterance_id=" + trace.id + " stage=voice_end");
+        logInfo("utterance_id=" + trace.id + " stage=voice_end");
     }
 
     public boolean mark(@Nullable String utteranceId, Stage stage) {
@@ -89,14 +89,14 @@ public final class UtteranceTimingCoordinator {
         if (trace == null) return false;
         markInternal(trace, stage);
         if (durationMs >= 0) {
-            Log.i(TAG, "utterance_id=" + trace.id + " stage=" + stageWire(stage) + " duration_ms=" + durationMs);
+            logInfo("utterance_id=" + trace.id + " stage=" + stageWire(stage) + " duration_ms=" + durationMs);
         } else {
             Long fromVoiceEnd = trace.deltaMs(Stage.VOICE_END, stage);
             if (fromVoiceEnd != null) {
-                Log.i(TAG, "utterance_id=" + trace.id + " stage=" + stageWire(stage)
+                logInfo("utterance_id=" + trace.id + " stage=" + stageWire(stage)
                         + " since_voice_end_ms=" + fromVoiceEnd);
             } else {
-                Log.i(TAG, "utterance_id=" + trace.id + " stage=" + stageWire(stage));
+                logInfo("utterance_id=" + trace.id + " stage=" + stageWire(stage));
             }
         }
         if (stage == Stage.MIC_RECOVERY || stage == Stage.PLAYBACK_DONE) {
@@ -104,6 +104,15 @@ public final class UtteranceTimingCoordinator {
             active.compareAndSet(trace, null);
         }
         return true;
+    }
+
+    /** android.util.Log throws on plain JVM unit tests; never fail timing for logging. */
+    private static void logInfo(String message) {
+        try {
+            Log.i(TAG, message);
+        } catch (RuntimeException ignored) {
+            // no-op under unit test JVM
+        }
     }
 
     public void bindResultId(@Nullable String utteranceId, long resultId) {
