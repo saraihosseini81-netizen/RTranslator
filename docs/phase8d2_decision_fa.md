@@ -1,68 +1,141 @@
-# گزارش نهایی فاز 8D.2
+# گزارش نهایی فاز 8D.2 — یکپارچگی MADLAD و تشخیص پیشرفته فارسی
 
-کد: `aa8c71d` · شاخه `v3.00` · دستگاه Galaxy S21 Ultra  
-CI: موفق (`46674555086`). امضای شخصی/نصب `aa8c71d` در زمان این گزارش به‌خاطر نیاز به رمز keystore هنوز کامل نشده؛ اعتبارسنجی ASR فارسی روی diagnostics با APK فعلی انجام شد.
+**تاریخ اعتبارسنجی دستگاه:** ۲۰۲۶-۱۲-۰۲ · Galaxy S21 Ultra · APK امضاشده `aa8c71d` · `adb install -r` موفق · گواهی SHA-256 نرمال‌شده مطابق کلید شخصی.
+
+## تصمیم‌های تولید (بدون تغییر)
+
+- ترجمه پیش‌فرض: **Mozilla Performance**
+- MADLAD: **رد به‌عنوان پیش‌فرض**
+- ASR پیش‌فرض: **Whisper Small**
+- Hybrid خودکار آزمایشی: **غیرفعال**
+- گزینه جدید فارسی: **پیش‌فرض خاموش**
+
+---
 
 ## ۱) یافته‌های یکپارچگی MADLAD
 
-**علت غالب توهم‌های ۸D.۱: نقص پیاده‌سازی پیشوند زبان.**
+### علت
 
-- `SentencePiece.encode("<2fi> …")` عملاً `[▁, <2fi>, …]` می‌دهد؛ توکن زبان در موقعیت ۰ نیست.
-- قرارداد MADLAD/T5: `<2xx>` باید اولین توکن انکودر باشد. تگ‌های `<2fa>/<2fi>/<2en>` در vocab موجودند.
-- اصلاح: `PieceToID("<2"+tgt+">")` + `encode(body)` + eos. باگ `correctText` (استفاده از `text` خام) هم اصلاح شد.
-- KV cache هر جمله تازه است؛ فایل Int4Acc4 با checksum zip هم‌خوان است. Quant Int4Acc4 ممکن است کیفیت را هنوز محدود کند.
-- Mozilla پیش‌فرض تولید ماند؛ MADLAD پیش‌فرض نشد. تست کامل مجدد MADLAD عمداً محدود نگه داشته شد.
+**نقص پیاده‌سازی پیشوند زبان** علت اصلی/محتمل توهم‌های ۸D.۱ («سیب→روغن»، آدرس جعلی) است:
 
-جزئیات: `docs/phase8d2_madlad_integrity_fa.md`.
+- مسیر قبلی: `text = "<2"+tgt+"> " + text` سپس SentencePiece Encode.
+- Encode واقعی: `[▁, <2fi>, …]` — **توکن زبان در موقعیت ۰ نیست**.
+- قرارداد MADLAD/T5: `<2xx>` باید اولین توکن انکودر باشد.
+- تگ‌های `<2fa>/<2fi>/<2en>` در `spiece.model` موجودند (PieceToId درست).
 
-## ۲) تشخیص پیشرفته گفتار فارسی (اختیاری)
+عوامل کمکی: کوانتیزه Int4Acc4؛ فایل‌ها با checksum zip سالم‌اند؛ KV cache هر جمله از `cacheInit` تازه است (شواهد stale state بین جهت‌ها دیده نشد). Decoder start `0` با pad/T5 سازگار است.
+
+### اصلاح کد + غربال ۲ جمله‌ای پس از نصب
+
+اصلاح: `PieceToID("<2"+tgt+">")` + encode(بدنه) + eos؛ و باگ `correctText` (استفاده از `text` خام).
+
+غربال محدود پس از نصب `aa8c71d` (`engine=madlad`، بدون تغییر prefs تولید):
+
+| ورودی | خروجی مشاهده‌شده |
+|---|---|
+| من می‌خواهم دو کیلو سیب بخرم. → fi | خروجی تباه‌شده عددی (`22 200 22…`) |
+| آدرس من خیابان ولیعصر، پلاک ۱۲۳ است. → en | تقریباً فقط فاصله/ویرگول |
+
+**نتیجه:** نقص پیشوند تأیید شد و اصلاح شد؛ ولی با این اصلاح محدود، خروجی هنوز قابل‌تولید نیست (حالت خطای متفاوت). **MADLAD همچنان برای تولید رد است.** بررسی بیشتر عمداً متوقف شد. Peak PSS diagnostics مادلد ≈ **۲٫۴۴ GB**.
+
+جزئیات فنی: `docs/phase8d2_madlad_integrity_fa.md`.
+
+---
+
+## ۲) پیاده‌سازی تشخیص پیشرفته گفتار فارسی
 
 | مورد | مقدار |
 |---|---|
-| برچسب EN | Enhanced Persian speech recognition |
-| برچسب FA | تشخیص پیشرفته گفتار فارسی |
-| کلید prefs | `enhancedPersianSpeechRecognition` |
-| **پیش‌فرض** | **خاموش** |
+| کلید | `enhancedPersianSpeechRecognition` |
+| EN | Enhanced Persian speech recognition |
+| FA | تشخیص پیشرفته گفتار فارسی |
+| پیش‌فرض | **false** (روی دستگاه: `PREF_ABSENT_DEFAULT_OFF`) |
 
-رفتار وقتی روشن است:
-- میکروفون **دستی** فارسی → Omnilingual CTC v2 INT8 (مدل نصب‌شده موجود)
-- دستی fi/en → Whisper Small
-- خودکار / dual → فقط Whisper Small (**بدون** hybrid خودکار آزمایشی)
-- مدل غایب / خطای init / خروجی خالی یا لاتین غالب → fallback به Whisper Small
+- دستی `fa` → Omnilingual CTC v2 INT8 (مسیر نصب‌شده موجود)
+- دستی fi/en و خودکار/dual → Whisper Small
+- مدل غایب / init fail / خروجی خالی یا لاتین‌غالب → fallback Small
+- Hybrid خودکار فعال نمی‌شود
 
-## ۳) اعتبارسنجی دستگاه
+کد: `OptionalOmnilingualCtcRecognizer`, `EnhancedPersianAsrPolicy`, `WalkieTalkieService`, `EnhancedPersianSpeechPreference`. رشته‌ها در APK تأیید شدند.
 
-### Diagnostics (APK فعلی، ۶ کلیپ فارسی FLEURS — غیر WalkieTalkie)
+---
 
-| موتور | WER میانگین | CER میانگین | میانه total_ms | P95 |
+## ۳) اعتبارسنجی واقعی دستگاه
+
+### نصب
+
+- Cert SHA-256 نرمال‌شده: `2515f448…0e73` — مطابق
+- `adb install -r` Success؛ مدل‌های Whisper / Omni / Mozilla / MADLAD از نظر اندازه قبل/بعد یکسان
+
+### WalkieTalkie UI (`ui-aa8c71d/report.json`)
+
+| بررسی | نتیجه |
+|---|---|
+| باز شدن WT | بله |
+| Swap زبان‌ها | selectors + prefs جابه‌جا شدند |
+| میکروفون چپ/راست هم‌تراز با زبان | بله |
+| Swap دوم (بازگشت) | بله |
+| فشار کوتاه میکروفون چپ | بدون کرش مشهود |
+| گزینه enhanced | خاموش ماند |
+| ترجمه prefs | پیش‌فرض Mozilla |
+
+### Diagnostics ASR فارسی (۶ کلیپ FLEURS — مسیر diagnostics، نه UI WT)
+
+| موتور | WER میانگین | CER | میانه ms | P95 |
 |---|---:|---:|---:|---:|
 | Whisper Small | ۰٫۵۴۱ | ۰٫۱۴۹ | ۵۷۰۸ | ۶۳۲۰ |
-| Omnilingual CTC | **۰٫۳۱۰** | **۰٫۰۴۷** | **۴۲۵۸** | ۴۸۱۰ |
+| Omnilingual | **۰٫۳۱۰** | **۰٫۰۴۷** | **۴۲۵۸** | ۴۸۱۰ |
 
-این نتایج مسیر diagnostics هستند، نه UI واکی‌تاکی. رفتار پیش‌فرض تولید (تنظیم خاموش) همچنان Whisper Small است.
+### Mozilla پس از نصب
 
-### WalkieTalkie روی `aa8c71d`
+- fa→en: «Hi, how's it going?» · fa→fi خرید سیب: «Haluan ostaa kaksi kiloa omenoita.» ✅
+- Peak PSS Mozilla diagnostics ≈ ۶۲۶–۷۳۲ MB
+- یک اجرای Mozilla بلافاصله بعد از مادلد ۲٫۴GB کرش کرد؛ پس از `force-stop` پایدار شد
 
-نیاز به نصب APK امضاشده دارد. تا ورود رمز keystore در پنجره PowerShell، smoke میکروفون/swap روی بیلد جدید انجام نشده. CI unit tests (`EnhancedPersianAsrPolicyTest`) در Actions پاس شدند.
+### Tiny-Ava / TTS سیستم
 
-## ۴–۶) دقت، تأخیر، حافظه
+- Tiny-Ava نصب است (`com.oncillaai.tinyava` v2.1.0)
+- `tts_default_synth` تغییر داده نشد (`com.google.android.tts`)
 
-- Omni در diagnostics فارسی دقیق‌تر و سریع‌تر از Small روی این ۶ نمونه.
-- حافظهٔ قبلی Omni diagnostics ≈۵۶۰–۷۶۳ MB PSS در برابر Small ≈۱۰۳۶ MB (فاز ۸C.۲)؛ در این اجرا PSS جدید برای WT چرخه اندازه‌گیری نشد.
-- Mozilla ترجمه تولید دست‌نخورده.
+---
+
+## ۴) دقت و تأخیر
+
+- Omni در diagnostics فارسی دقیق‌تر و سریع‌تر از Small روی ۶ نمونه.
+- Mozilla مکالمه: ده‌ها–صدها ms؛ مادلد diagnostics: ثانیه‌ها + init سنگین + PSS بالا.
+- تأخیر WT واقعی با Omni روشن در این فاز با گفتار زنده خصوصی اندازه‌گیری نشد (محدودیت حریم خصوصی).
+
+## ۵) حافظه
+
+| زمینه | PSS تقریبی |
+|---|---|
+| Mozilla text diagnostics | ≈۰٫۶–۰٫۷ GB |
+| MADLAD integrity diagnostics | ≈۲٫۴ GB |
+| WalkieTalkie پس از باز شدن/swap | TOTAL PSS ≈۱٫۴۸ GB |
+
+## ۶) میکروفون و TTS
+
+- Swap و هم‌ترازی mic چپ/راست تأیید شد.
+- فشار کوتاه mic بدون کرش.
+- تنظیمات سراسری TTS عوض نشد؛ Tiny-Ava موجود است.
+- Bluetooth دست‌نخورده (بدون تست جفت‌سازی جدید در این فاز).
 
 ## ۷) آفلاین
 
-diagnostics بدون شبکه؛ مدل‌ها محلی. Tiny-Ava/Bluetooth/مدل‌ها حذف نشدند.
+- مدل‌ها محلی؛ diagnostics ترجمه‌ای بدون API.
+- تغییر airplane از adb به‌خاطر SecurityException ممکن نشد؛ با این حال هیچ فراخوانی شبکه در مسیر ترجمه Mozilla استفاده نشد.
 
 ## ۸) محدودیت‌ها
 
-- نصب `aa8c71d` و تأیید WT واقعی (swap، recovery، Tiny-Ava، PSS چرخه) منتظر امضا.
-- تأیید اثر اصلاح پیشوند MADLAD روی جملهٔ سیب/روغن پس از نصب بیلد جدید مانده.
-- Omnilingual بدون LID گفتاری؛ فقط برای میکروفون دستی فارسی وقتی کاربر صریحاً فعال کند.
+- اصلاح پیشوند MADLAD کافی نبود؛ مادلد هنوز تولیدپذیر نیست.
+- smoke گفتاری زنده با گزینه enhanced روشن (چرخه کامل ASR→ترجمه→Tiny-Ava + PSS) انجام نشد تا از ضبط خصوصی اجتناب شود.
+- یک کرش diagnostics Mozilla بلافاصله پس از مادلد سنگین — نیاز به جداسازی حافظه بین آزمایش‌ها.
 
-## ۹) پاکسازی
+## ۹) پاکسازی پس از استقرار
 
-- فایل‌های موقت `fa_*.wav` از `/data/local/tmp` حذف شدند.
-- مدل‌های Omnilingual / Whisper / Mozilla / MADLAD حفظ شدند.
-- دادهٔ اپ پاک نشد.
+- حذف APKهای امضاشده قدیمی‌تر از latest+rollback: `b276059`, `b5d415a` (+idsig) ≈ **۷۱۶ MB**
+- حذف unsigned/aligned منسوخ `b5d415a`
+- پاکسازی XML موقت UI از `/sdcard` و استیجینگ مادلد tmp
+- **حفظ:** `aa8c71d` + rollback `4e6921a`، همه مدل‌های AI، دادهٔ اپ، Tiny-Ava
+
+**گزینه تشخیص پیشرفته فارسی خاموش ماند.**
