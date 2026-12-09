@@ -2,7 +2,18 @@
 
 **پیاده‌سازی هدف:** `40e684d` (شاخه `v3.00`)  
 **پایه قبلی:** `fd6516f` (فاز 9C)  
-**مسدودکنندهٔ استقرار:** GitHub Actions برای این مخزن در زمان build با HTTP 422 (`Actions has been disabled`) رد شد؛ مجوز API `enabled=true` است ولی `workflow_dispatch` مسدود است. بدون بیلد ابری و با ممنوعیت Gradle محلی، نصب دستگاه معلق است تا Actions دوباره قابل اجرا شود.
+**مسدودکنندهٔ استقرار (به‌روز ۱۴۰۴/۰۹/۱۸):**  
+- ADB: گوشی `R5CR8055EAM` اکنون `device` (مجاز) است.  
+- GitHub Actions: `workflow_dispatch` همچنان با **HTTP 422** و پیام دقیق  
+  `{"message":"Actions has been disabled for this repository.","status":"422"}`  
+  رد می‌شود.  
+- سطح محدودیت: **متن خطا مخزن‌محور** است (`this repository`). endpoint مجوزها  
+  `GET .../actions/permissions` مقدار `enabled:true` / `allowed_actions:all` برمی‌گرداند و  
+  خاموش/روشن کردن همان endpoint بلاک را برنداشت. API صورتحساب Actions با scope فعلی توکن  
+  (`user` ندارد) قابل خواندن نبود؛ بنابراین اتمام دقیقهٔ حساب به‌صورت مستقیم تأیید نشد،  
+  ولی پیام رسمی GitHub محدودیت را به‌صورت repository-level گزارش می‌کند نه  
+  «disabled for your account».  
+- بدون بیلد ابری و با ممنوعیت Gradle محلی، نصب `40e684d` معلق است.
 
 ## ۱. پیاده‌سازی VAD برای میک دستی *(code-level)*
 
