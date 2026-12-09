@@ -3,6 +3,9 @@
 # "If no events are defined, you can start builds only manually").
 # Do not enable Codemagic webhook push/PR triggers for this app.
 # Signing: unsigned/debug APK only. Personal keystore stays on the Windows laptop.
+#
+# macOS note: sdkmanager is NOT on PATH by default. Codemagic specs document:
+#   /usr/local/share/android-sdk/cmdline-tools/latest/bin/sdkmanager
 
 workflows:
   rtranslator-android-debug:
@@ -19,6 +22,9 @@ workflows:
         CM_ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
         CM_ANDROID_NDK: "ndk;28.0.12674087"
         CM_ANDROID_CMAKE: "cmake;3.22.1"
+        # Official Google command-line tools (fallback only). ARM zip for Apple Silicon M2.
+        CM_CMDLINE_TOOLS_URL_ARM64: "https://dl.google.com/android/repository/commandlinetools-mac_arm64_latest.zip"
+        CM_CMDLINE_TOOLS_URL_X64: "https://dl.google.com/android/repository/commandlinetools-mac_x86_64_latest.zip"
     scripts:
       - name: Initialize git submodules
         script: |
@@ -29,30 +35,190 @@ workflows:
       - name: Set Android SDK location
         script: |
           set -euo pipefail
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/share/android-sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: Android SDK root not found at $SDK_ROOT"
+            exit 1
+          fi
+          echo "sdk.dir=$SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+          {
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_HOME=$SDK_ROOT"
+          } >> "$CM_ENV"
+          echo "local.properties sdk.dir=$SDK_ROOT"
 
       - name: Install Android SDK / NDK / CMake packages
         script: |
           set -euo pipefail
-          # Mirror .github/workflows/build-android-apk.yml package set.
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install \
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/share/android-sdk}}"
+          HOST_ARCH="$(uname -m)"
+
+          echo "=== Android SDK diagnostics (no secrets) ==="
+          echo "host_arch=$HOST_ARCH"
+          echo "uname=$(uname -a)"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+          echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+          echo "resolved_SDK_ROOT=$SDK_ROOT"
+          java -version
+          echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+
+          resolve_sdkmanager() {
+            local candidate
+            for candidate in \
+              "/usr/local/share/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
+              "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+              "$(command -v sdkmanager 2>/dev/null || true)"
+            do
+              if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+                echo "$candidate"
+                return 0
+              fi
+            done
+            # Versioned cmdline-tools dirs (newest first by version sort).
+            if [ -d "$SDK_ROOT/cmdline-tools" ]; then
+              local ver_dir
+              for ver_dir in $(ls -1 "$SDK_ROOT/cmdline-tools" 2>/dev/null | grep -E '^[0-9]' | sort -V -r); do
+                candidate="$SDK_ROOT/cmdline-tools/$ver_dir/bin/sdkmanager"
+                if [ -x "$candidate" ]; then
+                  echo "$candidate"
+                  return 0
+                fi
+              done
+            fi
+            return 1
+          }
+
+          install_cmdline_tools_fallback() {
+            local url zip_path tmp_dir
+            mkdir -p "$SDK_ROOT"
+            if [ "$HOST_ARCH" = "arm64" ]; then
+              url="$CM_CMDLINE_TOOLS_URL_ARM64"
+            else
+              url="$CM_CMDLINE_TOOLS_URL_X64"
+            fi
+            echo "cmdline-tools missing; downloading official Google package:"
+            echo "  $url"
+            zip_path="$(mktemp -t cmdline-tools.XXXXXX.zip)"
+            tmp_dir="$(mktemp -d -t cmdline-tools.XXXXXX)"
+            curl -fsSL -o "$zip_path" "$url"
+            unzip -q "$zip_path" -d "$tmp_dir"
+            # Zip layout: cmdline-tools/{bin,lib,...} → SDK_ROOT/cmdline-tools/latest/
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+            if [ -d "$tmp_dir/cmdline-tools" ]; then
+              # Official layout: unzipped cmdline-tools/{bin,lib,...} → .../cmdline-tools/latest/
+              cp -R "$tmp_dir/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
+            else
+              echo "ERROR: unexpected cmdline-tools zip layout under $tmp_dir"
+              ls -la "$tmp_dir"
+              exit 1
+            fi
+            rm -rf "$zip_path" "$tmp_dir"
+            chmod +x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          }
+
+          SDKMANAGER=""
+          if ! SDKMANAGER="$(resolve_sdkmanager)"; then
+            install_cmdline_tools_fallback
+            SDKMANAGER="$(resolve_sdkmanager)" || {
+              echo "ERROR: sdkmanager still not found after cmdline-tools install"
+              exit 1
+            }
+          fi
+
+          echo "sdkmanager=$SDKMANAGER"
+          "$SDKMANAGER" --version || true
+
+          # Keep sdkmanager + cmake + platform-tools on PATH for later steps.
+          CMDLINE_BIN="$(dirname "$SDKMANAGER")"
+          CMAKE_BIN="$SDK_ROOT/cmake/3.22.1/bin"
+          PLATFORM_TOOLS="$SDK_ROOT/platform-tools"
+          export PATH="$CMDLINE_BIN:$CMAKE_BIN:$PLATFORM_TOOLS:$PATH"
+          {
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "PATH=$PATH"
+          } >> "$CM_ENV"
+
+          package_dir() {
+            case "$1" in
+              platform-tools) echo "$SDK_ROOT/platform-tools" ;;
+              platforms\;android-36) echo "$SDK_ROOT/platforms/android-36" ;;
+              build-tools\;36.0.0) echo "$SDK_ROOT/build-tools/36.0.0" ;;
+              ndk\;28.0.12674087) echo "$SDK_ROOT/ndk/28.0.12674087" ;;
+              cmake\;3.22.1) echo "$SDK_ROOT/cmake/3.22.1" ;;
+              *) echo "" ;;
+            esac
+          }
+
+          echo "=== Currently installed required packages ==="
+          for pkg in \
             "platform-tools" \
             "$CM_ANDROID_PLATFORM" \
             "$CM_ANDROID_BUILD_TOOLS" \
             "$CM_ANDROID_NDK" \
             "$CM_ANDROID_CMAKE"
-          # Ensure CMake 3.22.1 binaries are on PATH (same need as GHA ANDROID_HOME/cmake/...).
-          CMAKE_BIN="$ANDROID_SDK_ROOT/cmake/3.22.1/bin"
-          if [ -d "$CMAKE_BIN" ]; then
-            echo "PATH=$CMAKE_BIN:$PATH" >> "$CM_ENV"
+          do
+            dir="$(package_dir "$pkg")"
+            if [ -n "$dir" ] && [ -d "$dir" ]; then
+              echo "PRESENT  $pkg -> $dir"
+            else
+              echo "MISSING  $pkg"
+            fi
+          done
+
+          TO_INSTALL=()
+          for pkg in \
+            "platform-tools" \
+            "$CM_ANDROID_PLATFORM" \
+            "$CM_ANDROID_BUILD_TOOLS" \
+            "$CM_ANDROID_NDK" \
+            "$CM_ANDROID_CMAKE"
+          do
+            dir="$(package_dir "$pkg")"
+            if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+              TO_INSTALL+=("$pkg")
+            fi
+          done
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+
+          if [ "${#TO_INSTALL[@]}" -eq 0 ]; then
+            echo "All required SDK packages already present; skipping sdkmanager --install."
           else
-            echo "WARNING: $CMAKE_BIN not found after sdkmanager install"
+            echo "Installing missing packages: ${TO_INSTALL[*]}"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "${TO_INSTALL[@]}"
           fi
+
+          if [ ! -d "$CMAKE_BIN" ]; then
+            echo "WARNING: $CMAKE_BIN not found after package step"
+          else
+            echo "cmake_bin=$CMAKE_BIN"
+            "$CMAKE_BIN/cmake" --version | head -n 1 || true
+          fi
+          if [ -d "$SDK_ROOT/ndk/28.0.12674087" ]; then
+            echo "ndk=28.0.12674087 present"
+          else
+            echo "ERROR: required NDK 28.0.12674087 missing after install"
+            exit 1
+          fi
+          if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+            echo "ERROR: platforms/android-36 missing after install"
+            exit 1
+          fi
+          echo "=== SDK package step complete ==="
 
       - name: Unit tests and assemble debug APK
         script: |
           set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/share/android-sdk}}"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export ANDROID_HOME="$SDK_ROOT"
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/cmake/3.22.1/bin:$SDK_ROOT/platform-tools:$PATH"
+          echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+          java -version
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest assembleDebug --no-daemon
 

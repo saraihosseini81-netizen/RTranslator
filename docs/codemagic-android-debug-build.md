@@ -32,7 +32,7 @@ Replaces blocked GitHub Actions cloud builds for obtaining a **debug** APK. Pers
 
 1. Download `app-debug.apk` from Codemagic artifacts.
 2. Locally zipalign + `apksigner` with `C:\Users\artin\RTranslator-Signing\rtranslator-personal.p12`.
-3. Verify normalized SHA-256 fingerprint  
+3. Verify normalized SHA-256 fingerprint
    `2515f4481719de8dd5d6bab2766da2d75e45ff9af322c63f444d9a9f3dd40e73`.
 4. `adb install -r` only.
 
@@ -54,3 +54,12 @@ Replaces blocked GitHub Actions cloud builds for obtaining a **debug** APK. Pers
 - ONNX Runtime / ORT Extensions arrive as Android AARs (no host-native ORT required for assemble).
 - Git submodules (sentencepiece, bergamot, protobuf-lite, fastText) are initialized in the workflow.
 - Residual risk: first cold native compile may approach or exceed 45 minutes; if so, raise duration later without changing instance type, still within free minutes.
+
+## sdkmanager on Codemagic macOS
+
+`sdkmanager` is **not** on `PATH` by default. Per [Codemagic macOS specs](https://docs.codemagic.io/specs-macos/xcode-26-6/):
+
+- SDK root: `/usr/local/share/android-sdk` (`ANDROID_SDK_ROOT` / `ANDROID_HOME`)
+- Binary: `/usr/local/share/android-sdk/cmdline-tools/latest/bin/sdkmanager`
+
+The workflow resolves that absolute path (and versioned `cmdline-tools/*` fallbacks), installs only missing required packages, and exports `PATH` via `$CM_ENV`. If cmdline-tools are absent, it downloads the official Google Mac ARM/x64 command-line tools zip.
