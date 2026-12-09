@@ -300,26 +300,42 @@ public class Recorder {
     }
 
     /**
-     * Switches between VAD-driven and manual capture. In manual mode the recorder is idle until
-     * {@link #startRecording()} is called; outside it, capture runs continuously.
+     * Switches between VAD-driven and push-to-talk capture. In push-to-talk ({@code true}) the
+     * recorder is idle until {@link #startRecording()} and {@link #isHearingVoice} stays true.
+     * Continuous WalkieTalkie language listening keeps this {@code false} so Silero VAD finalizes
+     * utterances automatically.
      */
     public void setManualMode(boolean manualMode) {
+        setManualMode(manualMode, !manualMode);
+    }
+
+    /**
+     * @param autoStart when leaving push-to-talk ({@code manualMode=false}), start capture if true;
+     *                  pass false to clear push-to-talk while remaining idle (manual UI armed but
+     *                  no language mic selected yet).
+     */
+    public void setManualMode(boolean manualMode, boolean autoStart) {
+        boolean modeChanged;
         synchronized (lifecycleLock) {
-            if (isManualMode == manualMode) {
+            modeChanged = (isManualMode != manualMode);
+            if (modeChanged) {
+                isManualMode = manualMode;
+            } else if (manualMode || !autoStart) {
+                // No-op: already push-to-talk, or already VAD-idle without start request.
                 return;
             }
-            isManualMode = manualMode;
         }
-        // Both branches tear down the current session first, and the audio thread emits
-        // onVoiceEnd() on its way out if an utterance was in progress. No callback is
-        // invoked from this thread, so there is no cross-thread callback race.
+        // Tear down / start off the caller thread; audio thread emits onVoiceEnd if needed.
         if (manualMode) {
-            Log.d(TAG, "manual mode activating");
+            Log.d(TAG, "push_to_talk activating");
             stop();
-            Log.d(TAG, "manual mode activated");
-        } else {
+            Log.d(TAG, "push_to_talk activated");
+        } else if (autoStart) {
             start();
-            Log.d(TAG, "manual mode deactivated");
+            Log.d(TAG, modeChanged ? "vad_continuous activated" : "vad_continuous ensured");
+        } else {
+            stop();
+            Log.d(TAG, "vad_ready idle");
         }
     }
 

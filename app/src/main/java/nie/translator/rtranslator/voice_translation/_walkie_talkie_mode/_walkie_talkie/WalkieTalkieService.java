@@ -182,76 +182,96 @@ public class WalkieTalkieService extends VoiceTranslationService {
                                 }
                                 break;
                             case START_MANUAL_RECOGNITION:
-                                isMicAutomatic = false;
-                                if(mVoiceRecorder != null) {
-                                    mVoiceRecorder.setManualMode(true);
+                                // Leave Automatic dual mode. Keep VAD available for continuous
+                                // single-language listening; do not arm push-to-talk (VAD-off).
+                                if (mVoiceRecorder != null) {
+                                    mVoiceRecorder.stop();
+                                    if (mVoiceRecorder.isManualMode()) {
+                                        // Clear push-to-talk without auto-starting capture.
+                                        mVoiceRecorder.setManualMode(false, false);
+                                    }
                                 }
+                                isMicAutomatic = false;
+                                Log.i("RTranslatorTiming", "capture_mode=manual_ui_idle vad=ready");
                                 break;
                             case STOP_MANUAL_RECOGNITION:
-                                isMicAutomatic = true;
-                                if(manualRecognizingFirstLanguage || manualRecognizingSecondLanguage || manualRecognizingAutoLanguage){
-                                    if(mVoiceRecorder != null) {
+                                if (manualRecognizingFirstLanguage || manualRecognizingSecondLanguage
+                                        || manualRecognizingAutoLanguage) {
+                                    if (mVoiceRecorder != null) {
                                         mVoiceRecorder.stop();
                                     }
                                     manualRecognizingFirstLanguage = false;
                                     manualRecognizingSecondLanguage = false;
                                     manualRecognizingAutoLanguage = false;
                                 }
-                                if(mVoiceRecorder != null) {
-                                    mVoiceRecorder.setManualMode(false);
+                                isMicAutomatic = true;
+                                if (mVoiceRecorder != null) {
+                                    if (mVoiceRecorder.isManualMode()) {
+                                        mVoiceRecorder.setManualMode(false);
+                                    } else {
+                                        startVoiceRecorder();
+                                    }
                                     holdAutomaticMicDuringTts();
                                 }
+                                Log.i("RTranslatorTiming", "capture_mode=automatic");
                                 break;
                             case START_RECOGNIZING_FIRST_LANGUAGE:
-                                if(!manualRecognizingSecondLanguage && !isMicAutomatic) {
+                                if (!isMicAutomatic && !manualRecognizingFirstLanguage) {
                                     if (ttsEngine != null) ttsEngine.stop();
-                                    manualRecognizingFirstLanguage = true;
-                                    if(mVoiceRecorder != null) {
-                                        mVoiceRecorder.startRecording();
+                                    // Only one recognition mode at a time.
+                                    if (manualRecognizingSecondLanguage || manualRecognizingAutoLanguage) {
+                                        if (mVoiceRecorder != null) mVoiceRecorder.stop();
+                                        manualRecognizingSecondLanguage = false;
+                                        manualRecognizingAutoLanguage = false;
                                     }
-                                    Log.d("voice", "started manual listening left");
+                                    manualRecognizingFirstLanguage = true;
+                                    startContinuousLanguageCapture("manual_first");
                                 }
                                 break;
                             case STOP_RECOGNIZING_FIRST_LANGUAGE:
-                                // Finalize capture before clearing the live flag; utterance routing
-                                // still uses WalkieTalkieLanguageSession frozen at voice_start.
-                                if(mVoiceRecorder != null) {
-                                    mVoiceRecorder.stopRecording();
+                                if (mVoiceRecorder != null) {
+                                    mVoiceRecorder.stop();
                                 }
                                 manualRecognizingFirstLanguage = false;
-                                Log.d("voice", "stopped manual listening left");
+                                Log.i("RTranslatorTiming", "capture_mode=manual_ui_idle side=first");
                                 break;
                             case START_RECOGNIZING_SECOND_LANGUAGE:
-                                if(!manualRecognizingFirstLanguage && !isMicAutomatic) {
+                                if (!isMicAutomatic && !manualRecognizingSecondLanguage) {
                                     if (ttsEngine != null) ttsEngine.stop();
-                                    manualRecognizingSecondLanguage = true;
-                                    if(mVoiceRecorder != null) {
-                                        mVoiceRecorder.startRecording();
+                                    if (manualRecognizingFirstLanguage || manualRecognizingAutoLanguage) {
+                                        if (mVoiceRecorder != null) mVoiceRecorder.stop();
+                                        manualRecognizingFirstLanguage = false;
+                                        manualRecognizingAutoLanguage = false;
                                     }
-                                    Log.d("voice", "started manual listening right");
+                                    manualRecognizingSecondLanguage = true;
+                                    startContinuousLanguageCapture("manual_second");
                                 }
                                 break;
                             case STOP_RECOGNIZING_SECOND_LANGUAGE:
-                                if(mVoiceRecorder != null) {
-                                    mVoiceRecorder.stopRecording();
+                                if (mVoiceRecorder != null) {
+                                    mVoiceRecorder.stop();
                                 }
                                 manualRecognizingSecondLanguage = false;
-                                Log.d("voice", "stopped manual listening right");
+                                Log.i("RTranslatorTiming", "capture_mode=manual_ui_idle side=second");
                                 break;
                             case START_RECOGNIZING_AUTO_LANGUAGE:
-                                if(!manualRecognizingAutoLanguage && !isMicAutomatic) {
+                                if (!isMicAutomatic && !manualRecognizingAutoLanguage) {
                                     if (ttsEngine != null) ttsEngine.stop();
-                                    manualRecognizingAutoLanguage = true;
-                                    if(mVoiceRecorder != null) {
-                                        mVoiceRecorder.startRecording();
+                                    if (manualRecognizingFirstLanguage || manualRecognizingSecondLanguage) {
+                                        if (mVoiceRecorder != null) mVoiceRecorder.stop();
+                                        manualRecognizingFirstLanguage = false;
+                                        manualRecognizingSecondLanguage = false;
                                     }
+                                    manualRecognizingAutoLanguage = true;
+                                    startContinuousLanguageCapture("manual_dual");
                                 }
                                 break;
                             case STOP_RECOGNIZING_AUTO_LANGUAGE:
-                                manualRecognizingAutoLanguage = false;
-                                if(mVoiceRecorder != null) {
-                                    mVoiceRecorder.stopRecording();
+                                if (mVoiceRecorder != null) {
+                                    mVoiceRecorder.stop();
                                 }
+                                manualRecognizingAutoLanguage = false;
+                                Log.i("RTranslatorTiming", "capture_mode=manual_ui_idle side=dual");
                                 break;
                         }
                     }
@@ -292,7 +312,9 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 Global app = (Global) getApplication();
                 boolean enhanced = app.isEnhancedPersianSpeechRecognition();
                 String mode = isMicAutomatic ? "automatic"
-                        : (manualRecognizingAutoLanguage ? "manual_dual" : "manual_single");
+                        : (manualRecognizingAutoLanguage ? "manual_dual_continuous"
+                        : (languageSession.isUtteranceManualFirst() || languageSession.isUtteranceManualSecond()
+                        ? "manual_single_continuous" : "manual_single"));
                 LiveAudioPipelineStats.Snapshot rawStats = LiveAudioPipelineStats.measure(data);
                 if (!enhanced) {
                     closeOptionalOmnilingual();
@@ -566,6 +588,21 @@ public class WalkieTalkieService extends VoiceTranslationService {
         super.onDestroy();
     }
 
+    /** Start VAD-driven continuous capture for an armed single-language (or dual-manual) mode. */
+    private void startContinuousLanguageCapture(String side) {
+        if (mVoiceRecorder == null) {
+            initializeVoiceRecorder();
+        }
+        if (mVoiceRecorder == null) return;
+        if (mVoiceRecorder.isManualMode()) {
+            // Ensure Silero VAD is active for automatic end-of-speech.
+            mVoiceRecorder.setManualMode(false);
+        } else {
+            mVoiceRecorder.start();
+        }
+        Log.i("RTranslatorTiming", "capture_mode=" + side + " vad=continuous");
+    }
+
     /**
      * Manual Persian only when the optional setting is enabled. Falls back to Whisper Small on
      * missing model, init failure, empty transcript, or unexpected Latin-only dump.
@@ -775,7 +812,8 @@ public class WalkieTalkieService extends VoiceTranslationService {
         if (mVoiceRecorder != null && mVoiceRecorder.isRecording()) {
             mVoiceRecorder.stopRecording();
         }
-        // Auto mic can resume once idle; manual side mics require a new press after the swap.
+        // Automatic resumes via recoverMicIfIdle; continuous language mics were disarmed above
+        // and require a new tap after the swap (stale callbacks discarded by languageSession).
         recoverMicIfIdle();
     }
 

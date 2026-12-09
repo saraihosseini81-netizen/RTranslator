@@ -1,9 +1,13 @@
 package nie.translator.rtranslator.voice_translation;
 
 final class MicRecoveryPolicy {
-    /** Whether the automatic recorder may be started again. */
-    static boolean mayRestart(boolean stopping, boolean muted, boolean automatic, boolean speaking, boolean paused) {
-        return !stopping && !muted && automatic && !speaking && !paused;
+    /**
+     * Whether continuous capture (automatic or continuous single-language manual) may restart.
+     * {@code continuousListening} replaces the old automatic-only gate.
+     */
+    static boolean mayRestart(boolean stopping, boolean muted, boolean continuousListening,
+                              boolean speaking, boolean paused) {
+        return !stopping && !muted && continuousListening && !speaking && !paused;
     }
 
     /**

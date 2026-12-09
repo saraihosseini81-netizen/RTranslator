@@ -234,34 +234,22 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 switch(event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:  // PRESSED
+                    case MotionEvent.ACTION_DOWN:  // Toggle continuous language listening
                         if (leftMicrophone.getActivationStatus() == DeactivableButton.ACTIVATED && leftMicrophone.getState() == ButtonMic.STATE_NORMAL) {
                             if(isMicAutomatic) {
                                 switchMicMode(false);
                             }
                             if(!leftMicrophone.isListening()){
                                 walkieTalkieServiceCommunicator.startRecognizingFirstLanguage();
-                                //leftMicrophone.onVoiceStarted();
                             }else{
-                                //leftMicrophone.onVoiceEnded();
                                 walkieTalkieServiceCommunicator.stopRecognizingFirstLanguage();
                             }
                             lastPressedLeftMic = System.currentTimeMillis();
                         }
                         return true;
-                    case MotionEvent.ACTION_UP:  // RELEASED
-                        if(leftMicrophone.getActivationStatus() == DeactivableButton.ACTIVATED){
-                            if(leftMicrophone.getState() == ButtonMic.STATE_NORMAL && lastPressedLeftMic != -1){
-                                if(System.currentTimeMillis() - lastPressedLeftMic <= LONG_PRESS_THRESHOLD_MS){  //short click release
-                                    //we already started the recording in the ACTION_DOWN, so we do nothing here (the stop will be done in the next click in ACTION_DOWN)
-                                }else{   //long click release
-                                    if(leftMicrophone.isListening()){
-                                        //leftMicrophone.onVoiceEnded();
-                                        walkieTalkieServiceCommunicator.stopRecognizingFirstLanguage();
-                                    }
-                                }
-                            }
-                        }else{
+                    case MotionEvent.ACTION_UP:
+                        // Continuous mode: release never finalizes speech (VAD does). Deactivate only via another tap.
+                        if(leftMicrophone.getActivationStatus() != DeactivableButton.ACTIVATED){
                             leftMicrophone.performClick();
                         }
                         lastPressedLeftMic = -1;
@@ -279,13 +267,12 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 switch(event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:  // PRESSED
+                    case MotionEvent.ACTION_DOWN:  // Toggle continuous language listening
                         if (rightMicrophone.getActivationStatus() == DeactivableButton.ACTIVATED && rightMicrophone.getState() == ButtonMic.STATE_NORMAL) {
                             if(isMicAutomatic) {
                                 switchMicMode(false);
                             }
                             if(!rightMicrophone.isListening()){
-                                //rightMicrophone.onVoiceStarted();
                                 walkieTalkieServiceCommunicator.startRecognizingSecondLanguage();
                             }else{
                                 walkieTalkieServiceCommunicator.stopRecognizingSecondLanguage();
@@ -293,18 +280,9 @@ public class WalkieTalkieFragment extends VoiceTranslationFragment {
                             lastPressedRightMic = System.currentTimeMillis();
                         }
                         return true;
-                    case MotionEvent.ACTION_UP:  // RELEASED
-                        if(rightMicrophone.getActivationStatus() == DeactivableButton.ACTIVATED){
-                            if(rightMicrophone.getState() == ButtonMic.STATE_NORMAL && lastPressedRightMic != -1){
-                                if(System.currentTimeMillis() - lastPressedRightMic <= LONG_PRESS_THRESHOLD_MS){  //short click release
-
-                                }else{   //long click release
-                                    if(rightMicrophone.isListening()){
-                                        walkieTalkieServiceCommunicator.stopRecognizingSecondLanguage();
-                                    }
-                                }
-                            }
-                        }else{
+                    case MotionEvent.ACTION_UP:
+                        // Continuous mode: release never finalizes speech (VAD does). Deactivate only via another tap.
+                        if(rightMicrophone.getActivationStatus() != DeactivableButton.ACTIVATED){
                             rightMicrophone.performClick();
                         }
                         lastPressedRightMic = -1;

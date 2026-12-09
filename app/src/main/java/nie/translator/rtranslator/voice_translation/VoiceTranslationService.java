@@ -150,7 +150,7 @@ public abstract class VoiceTranslationService extends GeneralService {
                     utteranceTiming.mark(correlated, UtteranceTimingCoordinator.Stage.TTS_INIT);
                 }
                 notifyTTSStarted(String.valueOf(message.getMessageID()));
-                if (first && shouldDeactivateMicDuringTTS() && isMicAutomatic) {
+                if (first && shouldDeactivateMicDuringTTS() && shouldCaptureContinuously()) {
                     ttsSuppressedMic = true;
                     stopVoiceRecorder();
                     notifyMicDeactivated();
@@ -271,23 +271,39 @@ public abstract class VoiceTranslationService extends GeneralService {
         }
     }*/
 
+    /**
+     * Continuous hands-free capture: production automatic dual mode, or an armed continuous
+     * single-language manual mic. Idle manual UI (no language mic selected) returns false.
+     */
+    protected boolean shouldCaptureContinuously() {
+        return ContinuousListeningPolicy.shouldCapture(
+                isMicAutomatic, manualRecognizingFirstLanguage, manualRecognizingSecondLanguage,
+                manualRecognizingAutoLanguage);
+    }
+
     public void startVoiceRecorder() {
         Log.i("recorder", "recorder started");
         if (!Tools.hasPermissions(this, Global.REQUIRED_PERMISSIONS_VOICE)) {
             notifyError(new int[]{MISSING_MIC_PERMISSION}, -1);
-        } else if(isMicAutomatic && !serviceStopping && !(ttsEngine != null && ttsEngine.isSpeaking() && shouldDeactivateMicDuringTTS())){
+        } else if(shouldCaptureContinuously() && !serviceStopping
+                && !(ttsEngine != null && ttsEngine.isSpeaking() && shouldDeactivateMicDuringTTS())){
             if(mVoiceRecorder == null){
                 initializeVoiceRecorder();
             }
             if (mVoiceRecorder != null && !isMicMute) {
-                mVoiceRecorder.start();
+                // Continuous modes always use VAD; never leave push-to-talk armed.
+                if (mVoiceRecorder.isManualMode()) {
+                    mVoiceRecorder.setManualMode(false);
+                } else {
+                    mVoiceRecorder.start();
+                }
             }
         }
     }
 
     public void stopVoiceRecorder() {
         Log.i("recorder", "recorder stopped");
-        if (mVoiceRecorder != null && isMicAutomatic) {
+        if (mVoiceRecorder != null && shouldCaptureContinuously()) {
             mVoiceRecorder.stop();
         }
     }
@@ -318,7 +334,7 @@ public abstract class VoiceTranslationService extends GeneralService {
             notifyMicActivated();
             long recoveryMs = SystemClock.elapsedRealtime() - finishedAt;
             String id = playbackUtteranceId;
-            if (MicRecoveryPolicy.mayRestart(false, isMicMute, isMicAutomatic, false, false)) {
+            if (MicRecoveryPolicy.mayRestart(false, isMicMute, shouldCaptureContinuously(), false, false)) {
                 startVoiceRecorder();
                 if (id != null) {
                     utteranceTiming.mark(id, UtteranceTimingCoordinator.Stage.MIC_RECOVERY, recoveryMs);
@@ -345,11 +361,11 @@ public abstract class VoiceTranslationService extends GeneralService {
                 return;
             }
             // Always re-enable mic buttons after a translation cycle that left them deactivated
-            // (e.g. typed-text path). Do not start capture when the user muted or is in manual mode.
+            // (e.g. typed-text path). Do not start capture when muted or no continuous mode is armed.
             if (!isMicActivated) {
                 notifyMicActivated();
             }
-            if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, isMicAutomatic, false, false)) {
+            if (MicRecoveryPolicy.mayRestart(serviceStopping, isMicMute, shouldCaptureContinuously(), false, false)) {
                 startVoiceRecorder();
             }
         });
