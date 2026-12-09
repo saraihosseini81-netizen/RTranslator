@@ -1,0 +1,62 @@
+# Codemagic free-tier Android debug build for RTranslator.
+# Manual start only: no triggering.events (see Codemagic docs —
+# "If no events are defined, you can start builds only manually").
+# Do not enable Codemagic webhook push/PR triggers for this app.
+# Signing: unsigned/debug APK only. Personal keystore stays on the Windows laptop.
+
+workflows:
+  rtranslator-android-debug:
+    name: RTranslator Android Debug (free M2)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    # Intentionally omit `triggering:` — manual builds only.
+    environment:
+      java: 17
+      # Match app/build.gradle ndkVersion. Codemagic may still need sdkmanager install below.
+      ndk: 28.0.12674087
+      vars:
+        CM_ANDROID_PLATFORM: "platforms;android-36"
+        CM_ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
+        CM_ANDROID_NDK: "ndk;28.0.12674087"
+        CM_ANDROID_CMAKE: "cmake;3.22.1"
+    scripts:
+      - name: Initialize git submodules
+        script: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Set Android SDK location
+        script: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+
+      - name: Install Android SDK / NDK / CMake packages
+        script: |
+          set -euo pipefail
+          # Mirror .github/workflows/build-android-apk.yml package set.
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "$CM_ANDROID_PLATFORM" \
+            "$CM_ANDROID_BUILD_TOOLS" \
+            "$CM_ANDROID_NDK" \
+            "$CM_ANDROID_CMAKE"
+          # Ensure CMake 3.22.1 binaries are on PATH (same need as GHA ANDROID_HOME/cmake/...).
+          CMAKE_BIN="$ANDROID_SDK_ROOT/cmake/3.22.1/bin"
+          if [ -d "$CMAKE_BIN" ]; then
+            echo "PATH=$CMAKE_BIN:$PATH" >> "$CM_ENV"
+          else
+            echo "WARNING: $CMAKE_BIN not found after sdkmanager install"
+          fi
+
+      - name: Unit tests and assemble debug APK
+        script: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
+      - app/build/test-results/**/*.xml
+      - app/build/reports/tests/**/*
