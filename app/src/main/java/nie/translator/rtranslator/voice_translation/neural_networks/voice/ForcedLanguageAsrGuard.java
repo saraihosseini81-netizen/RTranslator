@@ -1,6 +1,7 @@
 package nie.translator.rtranslator.voice_translation.neural_networks.voice;
 
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -11,11 +12,19 @@ public final class ForcedLanguageAsrGuard {
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}']+");
     private static final Pattern FINNISH_LETTER = Pattern.compile("[äöåÄÖÅ]");
     private static final Pattern ARABIC_LETTER = Pattern.compile("\\p{IsArabic}");
-    /** Common Whisper English hallucination / filler tokens (whole-word match). */
-    private static final String[] ENGLISH_MARKERS = {
+    /**
+     * Strong Whisper English hallucination / filler tokens (whole-word match).
+     * Weak loanwords like {@code ok}/{@code hello} are intentionally omitted so legitimate
+     * short Finnish/Persian utterances and English borrowings are not discarded.
+     */
+    private static final String[] STRONG_ENGLISH_MARKERS = {
             "thank", "thanks", "watching", "subscribe", "applause", "music",
-            "hallway", "hallways", "hall", "scene", "hello", "yeah", "okay", "ok"
+            "hallway", "hallways"
     };
+    private static final Pattern HALL_SCENE =
+            Pattern.compile("\\bhall(?:ways)?\\b.*\\bscene\\b|\\bscene\\b.*\\bhall(?:ways)?\\b");
+    private static final Pattern HALL_ONE =
+            Pattern.compile("\\bhall\\b\\s+\\bone\\b");
 
     private ForcedLanguageAsrGuard() {}
 
@@ -29,42 +38,41 @@ public final class ForcedLanguageAsrGuard {
         String trimmed = text.trim();
         if (trimmed.isEmpty()) return false;
         if ("fa".equals(forcedLanguageCode)) {
-            return unexpectedPersianLatinDump(trimmed);
+            // Require both Latin-dominant dump and an English hallucination marker so names
+            // like "Helsinki" are not rejected when Arabic script is absent.
+            return unexpectedPersianLatinDump(trimmed) && hasStrongEnglishSignal(trimmed);
         }
         if (!"fi".equals(forcedLanguageCode)) return false;
         if (FINNISH_LETTER.matcher(trimmed).find()) return false;
         if (ARABIC_LETTER.matcher(trimmed).find()) return false;
-        int letters = 0;
-        int latin = 0;
-        for (int i = 0; i < trimmed.length(); ) {
-            int cp = trimmed.codePointAt(i);
-            i += Character.charCount(cp);
-            if (Character.isLetter(cp)) {
-                letters++;
-                if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN) latin++;
-            }
+        return hasStrongEnglishSignal(trimmed);
+    }
+
+    private static boolean hasStrongEnglishSignal(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (HALL_SCENE.matcher(lower).find() || HALL_ONE.matcher(lower).find()) {
+            return true;
         }
-        if (letters == 0 || latin * 2 < letters) return false;
-        String lower = trimmed.toLowerCase(Locale.ROOT);
+        Matcher m = WORD.matcher(lower);
         int words = 0;
-        java.util.regex.Matcher m = WORD.matcher(lower);
-        boolean marker = false;
+        boolean strong = false;
         while (m.find()) {
             words++;
             String w = m.group();
-            for (String mark : ENGLISH_MARKERS) {
+            for (String mark : STRONG_ENGLISH_MARKERS) {
                 if (mark.equals(w)) {
-                    marker = true;
+                    strong = true;
                     break;
                 }
             }
         }
-        // Latin-only dumps without Finnish orthography + English markers are typical Whisper noise.
-        // Do not reject valid Finnish without ä/ö/å (e.g. "Kiitos") unless an English marker appears.
-        return marker && words <= 8;
+        return strong && words <= 8;
     }
 
-    /** Same spirit as WalkieTalkie Omni Latin-dump guard, reusable for Whisper Persian fallback. */
+    /**
+     * Latin-dominant dump without Arabic letters (Omni Persian safety).
+     * Threshold kept above short proper names (e.g. Helsinki = 8 letters).
+     */
     public static boolean unexpectedPersianLatinDump(String text) {
         int arabic = 0;
         int latin = 0;
@@ -77,7 +85,8 @@ public final class ForcedLanguageAsrGuard {
                 else if (script == Character.UnicodeScript.LATIN) latin++;
             }
         }
-        if (arabic == 0 && latin >= 8) return true;
-        return arabic == 0 && latin > 0 && latin >= arabic + 3;
+        if (arabic > 0) return false;
+        if (latin >= 12) return true;
+        return latin >= 8 && WORD.matcher(text).results().count() >= 3;
     }
 }

@@ -54,8 +54,12 @@ public class WalkieTalkieService extends VoiceTranslationService {
     /** Pure wait before resuming paused TTS after silence; reduced from 500ms (idle delay). */
     private static final int TIME_BEFORE_REACTIVATING_TTS_AFTER_VOICE_END = 200;
     //properties
-    /** Greedy (1) was too brittle for Finnish/Persian; small beam improves accuracy with modest cost. */
-    public static final int SPEECH_BEAM_SIZE = 2;
+    /**
+     * Passed into {@link Recognizer}, but the ONNX Whisper decoder currently selects tokens with
+     * greedy argmax only ({@code Utils.getIndexOfLargest}); {@code beamSize} is unused. Keep 1 to
+     * avoid implying unimplemented beam search.
+     */
+    public static final int SPEECH_BEAM_SIZE = 1;
     public static final int TRANSLATOR_BEAM_SIZE = 1;
 
     // commands

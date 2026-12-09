@@ -908,7 +908,21 @@ public class Global extends Application implements DefaultLifecycleObserver {
     public int getSpeechTimeout() {
         if (speechTimeout == -1) {
             final SharedPreferences sharedPreferences = this.getSharedPreferences("default", Context.MODE_PRIVATE);
-            speechTimeout = sharedPreferences.getInt("speechTimeout", Recorder.DEFAULT_SPEECH_TIMEOUT_MILLIS);
+            // Absent key → new default (1800). One-time migrate exact prior factory default (1300).
+            if (!sharedPreferences.contains("speechTimeout")) {
+                speechTimeout = Recorder.DEFAULT_SPEECH_TIMEOUT_MILLIS;
+            } else {
+                speechTimeout = sharedPreferences.getInt("speechTimeout", Recorder.DEFAULT_SPEECH_TIMEOUT_MILLIS);
+                final int previousFactoryDefault = 1300;
+                if (speechTimeout == previousFactoryDefault
+                        && !sharedPreferences.getBoolean("speechTimeout_migrated_9e", false)) {
+                    speechTimeout = Recorder.DEFAULT_SPEECH_TIMEOUT_MILLIS;
+                    SharedPreferences.Editor editor = sharedPreferences.edit();
+                    editor.putInt("speechTimeout", speechTimeout);
+                    editor.putBoolean("speechTimeout_migrated_9e", true);
+                    editor.apply();
+                }
+            }
         }
         return speechTimeout;
     }

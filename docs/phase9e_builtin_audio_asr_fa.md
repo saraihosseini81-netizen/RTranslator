@@ -24,8 +24,15 @@
 ## ۳. دقت ASR و انگلیسی ناخواسته در فنلاندی
 
 - مسیریابی حفظ شد: Enhanced فارسی دستی → Omni؛ fi/en دستی → Whisper Small؛ Automatic → Whisper dual.
-- `SPEECH_BEAM_SIZE` WalkieTalkie: ۱ → **۲**.
-- `ForcedLanguageAsrGuard`: رد dumpهای انگلیسی واضح وقتی زبان اجباری `fi`/`fa` است (نه جایگزینی سخت‌کد جمله).
+- `SPEECH_BEAM_SIZE` در API پاس داده می‌شود ولی دیکودر Whisper فعلی **greedy argmax** است و beam را مصرف نمی‌کند → مقدار **۱** (بدون ادعای beam=2).
+- `ForcedLanguageAsrGuard`: فقط سیگنال‌های قوی hallucination انگلیسی (و الگوهای hall/scene)؛ وام‌واژه‌هایی مثل OK/Hello و نام‌هایی مثل Helsinki رد نمی‌شوند.
+- `speechTimeout`: کلید غایب → ۱۸۰۰؛ مقدار ذخیره‌شدهٔ دقیق ۱۳۰۰ (پیش‌فرض کارخانهٔ قبلی) یک‌بار به ۱۸۰۰ مهاجرت می‌کند.
+
+## پیش‌بیلد (بازبینی ایستا)
+
+- `MODE_NORMAL` + `USAGE_MEDIA` حجم سیستم را تغییر نمی‌دهند.
+- رد ASR → `recoverMicIfIdle()` بدون `translate`.
+- Continuous manual / Automatic / Tiny-Ava / Mozilla / swap زبان بدون تغییر معماری.
 
 ## ۴. فیدبک TTS
 
