@@ -1,0 +1,30 @@
+---
+description: Codemagic is the current free-tier cloud APK build provider for RTranslator; keep GitHub Actions workflow as recovery-only
+alwaysApply: true
+---
+
+# RTranslator cloud APK builds (Codemagic)
+
+## Current provider
+
+Use **Codemagic Personal** free tier for cloud `assembleDebug` APKs.
+
+- Config: repo-root `codemagic.yaml`
+- Branch workflow docs: `docs/codemagic-android-debug-build.md`
+- Instance: **`mac_mini_m2` only**
+- Trigger: **manual only** (no `triggering.events`, no push/PR webhooks)
+- Billing: **do not enable**; stay within personal free M2 minutes
+- Signing: **never** upload the personal keystore or passwords to Codemagic
+- Output: debug APK → local zipalign + personal `apksigner` on the Windows laptop → `adb install -r`
+
+## Preserve
+
+- Keep `.github/workflows/build-android-apk.yml` for possible future recovery if Actions is re-enabled.
+- Do not switch application functionality solely to change CI providers.
+
+## Do not
+
+- Use paid Codemagic machines (Linux / Windows / M4) or paid concurrency
+- Start unnecessary cloud builds
+- Run local Gradle / Android Studio installs for routine APK production
+- Commit secrets or keystore material

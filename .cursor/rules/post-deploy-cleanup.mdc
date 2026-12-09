@@ -14,7 +14,8 @@ After every **successful** cloud/local verification cycle that includes signed A
 - All AI models (Whisper Small/Medium, Omnilingual, ECAPA, Mozilla, translation)
 - Benchmark audio, transcripts, structured JSON results, decision reports, docs
 - Reusable test/sign scripts, signing key dir (`C:\Users\artin\RTranslator-Signing`), backups (`C:\Users\artin\RTranslator-Backups`)
-- Source code, Git history/config, GitHub Actions workflows
+- Source code, Git history/config, GitHub Actions workflows (recovery-only while Actions is disabled)
+- Codemagic root config `codemagic.yaml` and `docs/codemagic-android-debug-build.md` (Personal free `mac_mini_m2`, manual triggers only; never upload keystore)
 - App settings, conversation history, Tiny-Ava (do not uninstall or clear app data)
 
 ## Remove (only when verified obsolete)

@@ -1,6 +1,10 @@
 # Codemagic Android debug build (free Personal M2)
 
-Replaces blocked GitHub Actions cloud builds for obtaining a **debug** APK. Personal signing remains local on the Windows laptop.
+**Current cloud APK provider** for RTranslator (GitHub Actions remains blocked with HTTP 422; workflow file kept for recovery).
+
+Produces a **debug** APK only. Personal signing remains local on the Windows laptop.
+
+Verified: Codemagic build **#2** on `mac_mini_m2` from commit `df9edbe` (includes Phase 9D `40e684d`); artifacts under `C:\Users\artin\RTranslator-Builds\Codemagic-build-2\`.
 
 ## Source of truth
 
