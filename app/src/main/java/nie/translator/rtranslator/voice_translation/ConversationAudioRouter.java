@@ -101,15 +101,28 @@ public final class ConversationAudioRouter {
                 }
             }
         }
-        // Built-in path: communication mode helps echo control with speakerphone TTS.
-        audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+        // Built-in path: stay in MODE_NORMAL so TTS/media use the loudspeaker at normal
+        // media volume. MODE_IN_COMMUNICATION routes playback to the quiet earpiece / VOIP path
+        // and ducks other media — only appropriate for Bluetooth HFP/SCO above.
+        audioManager.setMode(AudioManager.MODE_NORMAL);
         clearSelectedCommunicationDeviceQuietly();
+        try {
+            audioManager.setSpeakerphoneOn(false);
+        } catch (RuntimeException ignored) {
+        }
         selectedDevice = null;
         usedCommunicationDeviceApi = false;
         usedLegacySco = false;
         currentRoute = Route.BUILTIN;
-        logRoute("builtin", "mode_in_communication");
-        return new Snapshot(Route.BUILTIN, scoOffCall, Build.VERSION.SDK_INT >= 31, "builtin");
+        logRoute("builtin", "mode_normal_media");
+        return new Snapshot(Route.BUILTIN, scoOffCall, Build.VERSION.SDK_INT >= 31, "builtin_mode_normal");
+    }
+
+    /** Policy helper for unit tests: built-in conversation audio must not force communication mode. */
+    public static int preferredModeForRoute(Route route) {
+        return route == Route.BLUETOOTH_SCO
+                ? AudioManager.MODE_IN_COMMUNICATION
+                : AudioManager.MODE_NORMAL;
     }
 
     /** Re-evaluate after headset connect/disconnect while the conversation service is alive. */

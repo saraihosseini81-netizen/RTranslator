@@ -202,7 +202,7 @@ public abstract class VoiceTranslationService extends GeneralService {
             }
         };
         initializeTTS();
-        // Prefer HFP/SCO when a headset is present; otherwise built-in communication mode.
+        // Prefer HFP/SCO when a headset is present; otherwise built-in MODE_NORMAL (loudspeaker media).
         // Distinct from BluetoothCommunicator (phone-to-phone messaging).
         ConversationAudioRouter.Snapshot route = audioRouter.activate();
         Log.i("RTranslatorTiming", "audio_route=" + route.route + " detail=" + route.detail);

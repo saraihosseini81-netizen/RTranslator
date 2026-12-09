@@ -10,6 +10,8 @@ public final class LiveAudioPipelineStats {
     public static final int DEFAULT_TRIM_AMPLITUDE = Recorder.DEFAULT_AMPLITUDE_THRESHOLD;
     private static final int SAMPLE_RATE = 16000;
     private static final int MIN_KEEP_MS = 200;
+    /** Keep soft onsets/offsets around detected speech so trimming does not clip word edges. */
+    public static final int TRIM_EDGE_PAD_MS = 250;
 
     public static final class Snapshot {
         public final int sampleCount;
@@ -68,7 +70,8 @@ public final class LiveAudioPipelineStats {
 
     /**
      * Drop leading/trailing near-silence so live manual capture better matches
-     * trimmed diagnostic WAVs. Never shrinks below {@link #MIN_KEEP_MS}.
+     * trimmed diagnostic WAVs. Preserves {@link #TRIM_EDGE_PAD_MS} around speech
+     * edges. Never shrinks below {@link #MIN_KEEP_MS}.
      */
     public static Trimmed trimSilence(float[] pcm, int amplitudeThreshold) {
         if (pcm == null || pcm.length == 0) {
@@ -83,9 +86,12 @@ public final class LiveAudioPipelineStats {
         if (last - first + 1 < minKeep) {
             return new Trimmed(pcm, measure(pcm));
         }
-        float[] out = new float[last - first + 1];
-        System.arraycopy(pcm, first, out, 0, out.length);
-        int trail = pcm.length - 1 - last;
-        return new Trimmed(out, measure(out, first, trail));
+        int pad = (TRIM_EDGE_PAD_MS * SAMPLE_RATE) / 1000;
+        int start = Math.max(0, first - pad);
+        int end = Math.min(pcm.length - 1, last + pad);
+        float[] out = new float[end - start + 1];
+        System.arraycopy(pcm, start, out, 0, out.length);
+        int trail = pcm.length - 1 - end;
+        return new Trimmed(out, measure(out, start, trail));
     }
 }

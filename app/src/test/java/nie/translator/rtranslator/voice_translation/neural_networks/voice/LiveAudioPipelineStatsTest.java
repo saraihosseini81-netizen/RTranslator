@@ -19,14 +19,16 @@ public class LiveAudioPipelineStatsTest {
     }
 
     @Test
-    public void trimsLeadingAndTrailingSilence() {
+    public void trimsLeadingAndTrailingSilenceWithEdgePad() {
         float[] pcm = new float[8000];
         for (int i = 2000; i < 6000; i++) pcm[i] = 0.2f;
         LiveAudioPipelineStats.Trimmed t =
                 LiveAudioPipelineStats.trimSilence(pcm, LiveAudioPipelineStats.DEFAULT_TRIM_AMPLITUDE);
-        assertEquals(4000, t.samples.length);
-        assertEquals(2000, t.stats.trimmedLeadingSamples);
-        assertEquals(2000, t.stats.trimmedTrailingSamples);
+        int pad = (LiveAudioPipelineStats.TRIM_EDGE_PAD_MS * 16000) / 1000;
+        int expected = 4000 + 2 * pad;
+        assertEquals(expected, t.samples.length);
+        assertEquals(2000 - pad, t.stats.trimmedLeadingSamples);
+        assertEquals(2000 - pad, t.stats.trimmedTrailingSamples);
     }
 
     @Test

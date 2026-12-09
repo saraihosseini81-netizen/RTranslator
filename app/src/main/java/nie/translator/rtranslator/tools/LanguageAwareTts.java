@@ -3,6 +3,8 @@ package nie.translator.rtranslator.tools;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -201,11 +203,39 @@ public final class LanguageAwareTts {
             }
             timeout = () -> fail(request, persian);
             handler.postDelayed(timeout, PLAYBACK_TIMEOUT_MS);
+            applyPlaybackAudioAttributes(engine);
             if (engine.speak(pendingText, TextToSpeech.QUEUE_FLUSH, null, activeId) != TextToSpeech.SUCCESS) {
                 fail(request, persian);
             }
         } catch (RuntimeException e) {
             fail(request, persian);
+        }
+    }
+
+    /**
+     * Built-in MODE_NORMAL → media/speech attributes (loudspeaker at normal media volume).
+     * Bluetooth HFP/SCO communication mode → voice-communication attributes for the SCO path.
+     * Does not change system stream volumes or Tiny-Ava voice selection.
+     */
+    private void applyPlaybackAudioAttributes(TextToSpeech engine) {
+        if (engine == null) return;
+        int usage = AudioAttributes.USAGE_MEDIA;
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.getMode() == AudioManager.MODE_IN_COMMUNICATION) {
+                usage = AudioAttributes.USAGE_VOICE_COMMUNICATION;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            engine.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(usage)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            Log.i("RTranslatorTtsTiming", "audio_usage="
+                    + (usage == AudioAttributes.USAGE_MEDIA ? "media" : "voice_communication"));
+        } catch (RuntimeException e) {
+            Log.w("RTranslatorTtsTiming", "audio_attributes_failed");
         }
     }
 

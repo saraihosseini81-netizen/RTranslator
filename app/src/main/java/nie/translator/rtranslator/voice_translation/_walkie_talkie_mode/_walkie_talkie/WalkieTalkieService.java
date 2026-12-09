@@ -41,6 +41,7 @@ import nie.translator.rtranslator.voice_translation.VoiceTranslationService;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApiResult;
 import nie.translator.rtranslator.voice_translation.neural_networks.translation.Translator;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.EnhancedPersianAsrPolicy;
+import nie.translator.rtranslator.voice_translation.neural_networks.voice.ForcedLanguageAsrGuard;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.LiveAudioPipelineStats;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.OptionalOmnilingualCtcRecognizer;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recognizer;
@@ -53,7 +54,8 @@ public class WalkieTalkieService extends VoiceTranslationService {
     /** Pure wait before resuming paused TTS after silence; reduced from 500ms (idle delay). */
     private static final int TIME_BEFORE_REACTIVATING_TTS_AFTER_VOICE_END = 200;
     //properties
-    public static final int SPEECH_BEAM_SIZE = 1;
+    /** Greedy (1) was too brittle for Finnish/Persian; small beam improves accuracy with modest cost. */
+    public static final int SPEECH_BEAM_SIZE = 2;
     public static final int TRANSLATOR_BEAM_SIZE = 1;
 
     // commands
@@ -316,6 +318,11 @@ public class WalkieTalkieService extends VoiceTranslationService {
                         : (languageSession.isUtteranceManualFirst() || languageSession.isUtteranceManualSecond()
                         ? "manual_single_continuous" : "manual_single"));
                 LiveAudioPipelineStats.Snapshot rawStats = LiveAudioPipelineStats.measure(data);
+                // Trim long silence pads for Whisper as well as Omni — silence tails drive English hallucinations.
+                LiveAudioPipelineStats.Trimmed prepared =
+                        LiveAudioPipelineStats.trimSilence(data, LiveAudioPipelineStats.DEFAULT_TRIM_AMPLITUDE);
+                final float[] asrAudio = prepared.samples != null ? prepared.samples : data;
+                final LiveAudioPipelineStats.Snapshot stats = prepared.stats;
                 if (!enhanced) {
                     closeOptionalOmnilingual();
                 }
@@ -323,25 +330,31 @@ public class WalkieTalkieService extends VoiceTranslationService {
                     String engine = EnhancedPersianAsrPolicy.engineFor(enhanced, true, utteranceFirst);
                     Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
                             + " recognition_mode=" + mode + " asr_engine=" + engine
-                            + " audio_ms=" + rawStats.durationMs + " peak=" + rawStats.peak
-                            + " rms=" + rawStats.rms + " clips=" + rawStats.clipCount
+                            + " audio_ms=" + stats.durationMs + " peak=" + stats.peak
+                            + " rms=" + stats.rms + " clips=" + stats.clipCount
+                            + " raw_ms=" + rawStats.durationMs
+                            + " trim_lead=" + stats.trimmedLeadingSamples
+                            + " trim_trail=" + stats.trimmedTrailingSamples
                             + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                     if (EnhancedPersianAsrPolicy.useOmnilingual(enhanced, true, utteranceFirst)) {
-                        recognizeWithOptionalOmnilingual(data, utteranceFirst, utteranceSecond, true, utteranceId);
+                        recognizeWithOptionalOmnilingual(asrAudio, utteranceFirst, utteranceSecond, true, utteranceId);
                     } else {
-                        speechRecognizer.recognizeWithUtteranceId(data, SPEECH_BEAM_SIZE, utteranceFirst, utteranceId);
+                        speechRecognizer.recognizeWithUtteranceId(asrAudio, SPEECH_BEAM_SIZE, utteranceFirst, utteranceId);
                     }
                 } else if (languageSession.isUtteranceManualSecond()) {
                     String engine = EnhancedPersianAsrPolicy.engineFor(enhanced, true, utteranceSecond);
                     Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
                             + " recognition_mode=" + mode + " asr_engine=" + engine
-                            + " audio_ms=" + rawStats.durationMs + " peak=" + rawStats.peak
-                            + " rms=" + rawStats.rms + " clips=" + rawStats.clipCount
+                            + " audio_ms=" + stats.durationMs + " peak=" + stats.peak
+                            + " rms=" + stats.rms + " clips=" + stats.clipCount
+                            + " raw_ms=" + rawStats.durationMs
+                            + " trim_lead=" + stats.trimmedLeadingSamples
+                            + " trim_trail=" + stats.trimmedTrailingSamples
                             + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
                     if (EnhancedPersianAsrPolicy.useOmnilingual(enhanced, true, utteranceSecond)) {
-                        recognizeWithOptionalOmnilingual(data, utteranceSecond, utteranceFirst, false, utteranceId);
+                        recognizeWithOptionalOmnilingual(asrAudio, utteranceSecond, utteranceFirst, false, utteranceId);
                     } else {
-                        speechRecognizer.recognizeWithUtteranceId(data, SPEECH_BEAM_SIZE, utteranceSecond, utteranceId);
+                        speechRecognizer.recognizeWithUtteranceId(asrAudio, SPEECH_BEAM_SIZE, utteranceSecond, utteranceId);
                     }
                 } else {
                     // automatic or manual dual: production Whisper Small only (never auto-hybrid)
@@ -349,10 +362,11 @@ public class WalkieTalkieService extends VoiceTranslationService {
                             + " recognition_mode=" + mode
                             + " asr_engine=" + EnhancedPersianAsrPolicy.ENGINE_SMALL
                             + " enhanced_pref=" + enhanced
-                            + " audio_ms=" + rawStats.durationMs + " peak=" + rawStats.peak
-                            + " rms=" + rawStats.rms + " clips=" + rawStats.clipCount
+                            + " audio_ms=" + stats.durationMs + " peak=" + stats.peak
+                            + " rms=" + stats.rms + " clips=" + stats.clipCount
+                            + " raw_ms=" + rawStats.durationMs
                             + " audio_route=" + (audioRouter != null ? audioRouter.currentRoute() : "none"));
-                    speechRecognizer.recognizeWithUtteranceId(data, SPEECH_BEAM_SIZE, utteranceFirst, utteranceSecond, utteranceId);
+                    speechRecognizer.recognizeWithUtteranceId(asrAudio, SPEECH_BEAM_SIZE, utteranceFirst, utteranceSecond, utteranceId);
                 }
             }
 
@@ -427,8 +441,20 @@ public class WalkieTalkieService extends VoiceTranslationService {
                 CustomLocale utteranceFirst = resolveUtteranceLocale(languageSession.getUtteranceFirstCode(), firstLanguage);
                 CustomLocale utteranceSecond = resolveUtteranceLocale(languageSession.getUtteranceSecondCode(), secondLanguage);
                 if (languageSession.isUtteranceManualFirst()) {
+                    if (ForcedLanguageAsrGuard.isLikelyWrongLanguageEnglishDump(text, utteranceFirst.getCode())) {
+                        Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                                + " asr_reject=wrong_language_english_dump forced_lang=" + utteranceFirst.getCode());
+                        recoverMicIfIdle();
+                        return;
+                    }
                     translate(text, utteranceFirst, utteranceSecond, TRANSLATOR_BEAM_SIZE, false, firstResultTranslateListener);
                 } else if (languageSession.isUtteranceManualSecond()) {
+                    if (ForcedLanguageAsrGuard.isLikelyWrongLanguageEnglishDump(text, utteranceSecond.getCode())) {
+                        Log.i("RTranslatorTiming", "utterance_id=" + utteranceId
+                                + " asr_reject=wrong_language_english_dump forced_lang=" + utteranceSecond.getCode());
+                        recoverMicIfIdle();
+                        return;
+                    }
                     translate(text, utteranceSecond, utteranceFirst, TRANSLATOR_BEAM_SIZE, false, secondResultTranslateListener);
                 }
                 // Keep manual language flags until STOP_RECOGNIZING_* so consecutive segments
@@ -609,11 +635,9 @@ public class WalkieTalkieService extends VoiceTranslationService {
      */
     private void recognizeWithOptionalOmnilingual(float[] data, String sourceCode, String targetCode,
                                                   boolean firstSide, String utteranceId) {
-        // Live manual capture often includes leading/trailing silence; diagnostic WAVs are trimmed.
-        final LiveAudioPipelineStats.Trimmed trimmed =
-                LiveAudioPipelineStats.trimSilence(data, LiveAudioPipelineStats.DEFAULT_TRIM_AMPLITUDE);
-        final float[] audio = trimmed.samples != null ? trimmed.samples : data;
-        final LiveAudioPipelineStats.Snapshot stats = trimmed.stats;
+        // Caller already silence-trims for Whisper/Omni; measure without a second aggressive trim.
+        final float[] audio = data;
+        final LiveAudioPipelineStats.Snapshot stats = LiveAudioPipelineStats.measure(data);
         final CustomLocale source = resolveUtteranceLocale(sourceCode, firstSide ? firstLanguage : secondLanguage);
         final CustomLocale target = resolveUtteranceLocale(targetCode, firstSide ? secondLanguage : firstLanguage);
         new Thread(() -> {
@@ -710,19 +734,7 @@ public class WalkieTalkieService extends VoiceTranslationService {
 
     /** Safety fallback after Omnilingual for Persian: Latin-dominant dump without Arabic letters. */
     private static boolean unexpectedPersianOmniTranscript(String text) {
-        int arabic = 0;
-        int latin = 0;
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            i += Character.charCount(cp);
-            if (Character.isLetter(cp)) {
-                Character.UnicodeScript script = Character.UnicodeScript.of(cp);
-                if (script == Character.UnicodeScript.ARABIC) arabic++;
-                else if (script == Character.UnicodeScript.LATIN) latin++;
-            }
-        }
-        if (arabic == 0 && latin >= 8) return true;
-        return arabic == 0 && latin > 0 && latin >= arabic + 3;
+        return ForcedLanguageAsrGuard.unexpectedPersianLatinDump(text);
     }
 
     private void compareResults(NeuralNetworkApiResult firstResult, NeuralNetworkApiResult secondResult) {

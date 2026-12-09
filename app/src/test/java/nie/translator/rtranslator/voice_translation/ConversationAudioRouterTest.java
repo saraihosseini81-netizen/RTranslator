@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import android.media.AudioManager;
+
 import org.junit.Test;
 
 public class ConversationAudioRouterTest {
@@ -11,6 +13,14 @@ public class ConversationAudioRouterTest {
     public void deactivatesMicDuringTtsOnlyWithoutBluetoothCommunication() {
         assertTrue(ConversationAudioRouter.shouldDeactivateMicDuringTts(false));
         assertFalse(ConversationAudioRouter.shouldDeactivateMicDuringTts(true));
+    }
+
+    @Test
+    public void builtinPrefersNormalModeForLoudspeakerMedia() {
+        assertEquals(AudioManager.MODE_NORMAL,
+                ConversationAudioRouter.preferredModeForRoute(ConversationAudioRouter.Route.BUILTIN));
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION,
+                ConversationAudioRouter.preferredModeForRoute(ConversationAudioRouter.Route.BLUETOOTH_SCO));
     }
 
     @Test
